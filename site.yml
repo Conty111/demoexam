@@ -1,0 +1,63 @@
+---
+# ══════════════════════════════════════════════
+#  Demo Exam — Main Playbook
+#  Configures all 6 VMs for the exam scenario
+#
+#  Usage:
+#    ansible-playbook site.yml              # all hosts
+#    ansible-playbook site.yml --limit isp  # only ISP
+#    ansible-playbook site.yml --limit linux # only Linux hosts
+#    ansible-playbook site.yml --limit eltex # only Eltex routers
+# ══════════════════════════════════════════════
+
+# ── 1. ISP (Linux router — RedOS Server) ──
+#    ISP is the NTP server, so common role's chrony client is skipped
+- name: Configure ISP
+  hosts: isp
+  become: true
+  vars:
+    # Override: ISP does NOT use chrony client from common
+    skip_chrony_client: true
+  roles:
+    - common
+    - isp
+
+# ── 2. HQ-SRV (HQ server — RedOS) ──
+- name: Configure HQ-SRV
+  hosts: hq-srv
+  become: true
+  roles:
+    - common
+    - hq_srv
+
+# ── 3. HQ-CLI (HQ client — RedOS) ──
+- name: Configure HQ-CLI
+  hosts: hq-cli
+  become: true
+  roles:
+    - common
+    - hq_cli
+
+# ── 4. BR-SRV (Branch server — RedOS) ──
+- name: Configure BR-SRV
+  hosts: br-srv
+  become: true
+  roles:
+    - common
+    - br_srv
+
+# ── 5. HQ-RTR (HQ router — Eltex ESR) ──
+- name: Configure HQ-RTR
+  hosts: hq-rtr
+  gather_facts: false
+  roles:
+    - eltex_common
+    - hq_rtr
+
+# ── 6. BR-RTR (Branch router — Eltex ESR) ──
+- name: Configure BR-RTR
+  hosts: br-rtr
+  gather_facts: false
+  roles:
+    - eltex_common
+    - br_rtr

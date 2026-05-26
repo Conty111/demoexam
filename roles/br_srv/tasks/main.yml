@@ -1,0 +1,156 @@
+---
+# ══════════════════════════════════════════════
+#  BR-SRV role — Branch server from denis.md
+#  Task 7: Apache + PHP + MariaDB web app
+#  Module 3: Nextcloud via Docker
+# ══════════════════════════════════════════════
+
+# ══════════ Task 7 — Apache + PHP + MariaDB ══════════
+
+- name: Install Apache, PHP, MariaDB
+  ansible.builtin.dnf:
+    name:
+      - httpd
+      - php
+      - php-mysqlnd
+      - mariadb-server
+      - mariadb
+    state: present
+
+- name: Enable and start MariaDB
+  ansible.builtin.shell: systemctl enable mariadb --now
+  changed_when: true
+
+- name: Secure MariaDB and set root password
+  ansible.builtin.shell: |
+    mysql -u root -e "SELECT 1" 2>/dev/null && {
+      mysql -u root -e "ALTER USER 'root'@'localhost' IDENTIFIED BY '{{ br_mariadb_root_pass }}';"
+      mysql -u root -p{{ br_mariadb_root_pass }} -e "DELETE FROM mysql.user WHERE User='';"
+      mysql -u root -p{{ br_mariadb_root_pass }} -e "DELETE FROM mysql.user WHERE User='root' AND Host NOT IN ('localhost', '127.0.0.1', '::1');"
+      mysql -u root -p{{ br_mariadb_root_pass }} -e "DROP DATABASE IF EXISTS test;"
+      mysql -u root -p{{ br_mariadb_root_pass }} -e "DELETE FROM mysql.db WHERE Db='test' OR Db='test\\_%';"
+      mysql -u root -p{{ br_mariadb_root_pass }} -e "FLUSH PRIVILEGES;"
+    } || true
+  changed_when: true
+  no_log: true
+
+- name: Create web database and user
+  ansible.builtin.shell: |
+    mysql -u root -p{{ br_mariadb_root_pass }} -e "
+      CREATE DATABASE IF NOT EXISTS {{ br_web_db_name }};
+      CREATE USER IF NOT EXISTS '{{ br_web_db_user }}'@'%' IDENTIFIED BY '{{ br_web_db_pass }}';
+      GRANT ALL PRIVILEGES ON {{ br_web_db_name }}.* TO '{{ br_web_db_user }}'@'%';
+      FLUSH PRIVILEGES;
+    "
+  changed_when: true
+  no_log: true
+
+- name: Restart MariaDB
+  ansible.builtin.shell: systemctl restart mariadb
+  changed_when: true
+
+- name: Import database dump if exists
+  ansible.builtin.shell: |
+    if [ -f /home/user/web/dump.sql ]; then
+      mysql -u root -p{{ br_mariadb_root_pass }} {{ br_web_db_name }} < /home/user/web/dump.sql
+    fi
+  changed_when: true
+  ignore_errors: true
+
+- name: Copy web files if they exist
+  ansible.builtin.shell: |
+    [ -f /home/user/web/index.php ] && cp /home/user/web/index.php /var/www/html/ || true
+    [ -f /home/user/web/logo.png ] && cp /home/user/web/logo.png /var/www/html/ || true
+  changed_when: true
+
+- name: Write index.php with DB connection
+  ansible.builtin.copy:
+    dest: /var/www/html/index.php
+    content: |
+      <?php
+      $servername = "localhost";
+      $username = "{{ br_web_db_user }}";
+      $password = "{{ br_web_db_pass }}";
+      $dbname = "{{ br_web_db_name }}";
+
+      $conn = new mysqli($servername, $username, $password, $dbname);
+      if ($conn->connect_error) {
+          die("Connection failed: " . $conn->connect_error);
+      }
+      echo "Connected successfully";
+      $conn->close();
+      ?>
+    owner: apache
+    group: apache
+    mode: "0644"
+    force: false
+
+- name: Enable and start Apache
+  ansible.builtin.shell: systemctl enable httpd --now
+  changed_when: true
+
+- name: Restart Apache
+  ansible.builtin.shell: systemctl restart httpd
+  changed_when: true
+
+# ══════════ Module 3 — Nextcloud via Docker ══════════
+
+- name: Install Docker packages
+  ansible.builtin.dnf:
+    name:
+      - docker-ce
+      - docker-ce-cli
+      - docker-compose
+    state: present
+
+- name: Enable and start Docker
+  ansible.builtin.shell: systemctl enable docker --now
+  changed_when: true
+
+- name: Write nextcloud docker-compose file
+  ansible.builtin.copy:
+    dest: /root/nextcloud.yaml
+    content: |
+      version: '2'
+
+      volumes:
+        twnextcloud:
+        db:
+
+      services:
+        db:
+          image: mysql
+          restart: unless-stopped
+          volumes:
+            - /opt:/opt
+            - db:/var/lib/mysql
+          environment:
+            - MYSQL_ROOT_PASSWORD={{ nextcloud_db_pass }}
+            - MYSQL_PASSWORD={{ nextcloud_db_pass }}
+            - MYSQL_DATABASE={{ nextcloud_db_name }}
+            - MYSQL_USER={{ nextcloud_db_user }}
+
+        app:
+          image: nextcloud
+          restart: unless-stopped
+          ports:
+            - "{{ nextcloud_port }}:80"
+          links:
+            - db
+          volumes:
+            - /opt:/opt
+            - twnextcloud:/var/www/html
+          environment:
+            - MYSQL_PASSWORD={{ nextcloud_db_pass }}
+            - MYSQL_DATABASE={{ nextcloud_db_name }}
+            - MYSQL_USER={{ nextcloud_db_user }}
+            - MYSQL_HOST=db
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Start Nextcloud containers
+  ansible.builtin.shell: |
+    cd /root && docker-compose -f nextcloud.yaml up -d
+  changed_when: true
+  ignore_errors: true

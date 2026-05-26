@@ -1,0 +1,126 @@
+---
+# ══════════════════════════════════════════════
+#  BR-RTR role — Full Eltex ESR config from denis.md
+#  Interfaces, OSPF, GRE tunnel, NAT, routes
+# ══════════════════════════════════════════════
+
+- name: Apply full BR-RTR configuration
+  ansible.netcommon.cli_command:
+    command: "{{ item }}"
+  loop:
+    - configure
+    #
+    # ── Object groups ──
+    - "object-group network LOCAL_NET"
+    - "ip address-range 192.168.30.2-192.168.30.14"
+    - "exit"
+    - "object-group network PUBLIC_POOL"
+    - "ip address-range 172.16.2.3-172.16.2.7"
+    - "exit"
+    #
+    # ── Syslog ──
+    - "syslog max-files 3"
+    - "syslog file-size 512"
+    - "syslog file tmpsys:syslog/default"
+    - "severity info"
+    - "exit"
+    #
+    # ── Users ──
+    - "username net_admin"
+    - "password encrypted P@ssw0rd"
+    - "privilege 15"
+    - "exit"
+    #
+    # ── DNS ──
+    - "domain lookup enable"
+    #
+    # ── OSPF ──
+    - "router ospf 1"
+    - "router-id 2.2.2.2"
+    - "redistribute connected"
+    - "area 0.0.0.0"
+    - "network 10.10.10.0/30"
+    - "network 192.168.30.0/28"
+    - "network 172.16.2.0/28"
+    - "enable"
+    - "exit"
+    - "enable"
+    - "exit"
+    #
+    # ── Interface gi1/0/2 (BR-SRV network) ──
+    - "interface gigabitethernet 1/0/2"
+    - "ip firewall disable"
+    - "ip address 192.168.30.1/28"
+    - "ip ospf instance 1"
+    - "ip ospf authentication key ascii-text encrypted P@ssw0rd"
+    - "ip ospf authentication algorithm cleartext"
+    - "ip ospf network point-to-point"
+    - "ip ospf"
+    - "exit"
+    #
+    # ── Interface gi1/0/3 (uplink to ISP) ──
+    - "interface gigabitethernet 1/0/3"
+    - "ip firewall disable"
+    - "ip address 172.16.2.2/28"
+    - "ip ospf instance 1"
+    - "ip ospf authentication key ascii-text encrypted P@ssw0rd"
+    - "ip ospf authentication algorithm cleartext"
+    - "ip ospf network point-to-point"
+    - "ip ospf"
+    - "ip nat proxy-arp PUBLIC_POOL"
+    - "exit"
+    #
+    # ── GRE Tunnel to HQ-RTR ──
+    - "tunnel gre 1"
+    - "ttl 64"
+    - "ip firewall disable"
+    - "local address 172.16.2.2"
+    - "remote address 172.16.1.2"
+    - "ip address 10.10.10.2/30"
+    - "ip ospf instance 1"
+    - "ip ospf authentication key ascii-text encrypted P@ssw0rd"
+    - "ip ospf authentication algorithm cleartext"
+    - "ip ospf network point-to-point"
+    - "ip ospf"
+    - "enable"
+    - "exit"
+    #
+    # ── Security ──
+    - "security passwords default-expired"
+    #
+    # ── NAT Source ──
+    - "nat source"
+    - "pool TRANSLATE_ADDRESS"
+    - "ip address-range 172.16.2.3-172.16.2.7"
+    - "exit"
+    - "ruleset SNAT"
+    - "to interface gigabitethernet 1/0/3"
+    - "rule 1"
+    - "match source-address object-group LOCAL_NET"
+    - "action source-nat pool TRANSLATE_ADDRESS"
+    - "enable"
+    - "exit"
+    - "exit"
+    - "exit"
+    #
+    # ── Static routes ──
+    - "ip route 0.0.0.0/0 172.16.2.1"
+    - "ip route 192.168.100.0/27 172.16.2.1"
+    - "ip route 192.168.200.0/28 172.16.2.1"
+    - "ip route 192.168.99.0/29 172.16.2.1"
+    #
+    # ── SSH ──
+    - "ip ssh server"
+    #
+    # ── NTP ──
+    - "ntp enable"
+    - "ntp broadcast-client enable"
+    #
+    - end
+    - commit
+    - confirm
+
+- name: Save BR-RTR configuration
+  ansible.netcommon.cli_command:
+    command: "copy running-config startup-config"
+  ignore_errors: true

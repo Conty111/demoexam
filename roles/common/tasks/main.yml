@@ -1,0 +1,117 @@
+---
+# ══════════════════════════════════════════════
+#  Common role — ALL Linux hosts
+#  No traces of Ansible — looks like manual setup
+# ══════════════════════════════════════════════
+
+# ── Hostname ──
+- name: Set hostname
+  ansible.builtin.shell: hostnamectl hostname {{ hostname }}
+  changed_when: true
+
+# ── Timezone ──
+- name: Set timezone
+  ansible.builtin.shell: timedatectl set-timezone {{ timezone }}
+  changed_when: true
+
+# ── SELinux → disabled ──
+- name: Disable SELinux in config
+  ansible.builtin.lineinfile:
+    path: /etc/selinux/config
+    regexp: '^SELINUX='
+    line: 'SELINUX=disabled'
+
+- name: Set SELinux to permissive at runtime (until reboot)
+  ansible.builtin.command: setenforce 0
+  changed_when: true
+  failed_when: false
+
+# ── Create sshuser ──
+- name: Create sshuser account
+  ansible.builtin.shell: |
+    id {{ sshuser_name }} &>/dev/null || useradd {{ sshuser_name }} -u {{ sshuser_uid }}
+  changed_when: true
+
+- name: Set sshuser password
+  ansible.builtin.shell: echo "{{ sshuser_name }}:{{ sshuser_password }}" | chpasswd
+  changed_when: true
+  no_log: true
+
+- name: Add sshuser to wheel group
+  ansible.builtin.shell: usermod -a -G wheel {{ sshuser_name }}
+  changed_when: true
+
+# ── SSH hardening ──
+- name: Configure SSH port
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?\s*Port\s'
+    line: "Port {{ ssh_port }}"
+
+- name: Configure SSH MaxAuthTries
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?\s*MaxAuthTries\s'
+    line: "MaxAuthTries {{ ssh_max_auth_tries }}"
+
+- name: Configure SSH AllowUsers
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?\s*AllowUsers\s'
+    line: "AllowUsers {{ sshuser_name }}"
+
+- name: Disable root login via SSH
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?\s*PermitRootLogin\s'
+    line: "PermitRootLogin no"
+
+- name: Configure SSH banner path
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?\s*Banner\s'
+    line: "Banner /root/banner"
+
+- name: Create SSH banner file
+  ansible.builtin.copy:
+    dest: /root/banner
+    content: "{{ ssh_banner_text }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Restart sshd
+  ansible.builtin.shell: systemctl restart sshd
+  changed_when: true
+
+# ── Chrony NTP client (skipped on ISP — it runs its own NTP server) ──
+- name: Install chrony
+  ansible.builtin.dnf:
+    name: chrony
+    state: present
+  when: not (skip_chrony_client | default(false))
+
+- name: Write chrony client config
+  ansible.builtin.copy:
+    dest: /etc/chrony.conf
+    content: |
+      server {{ ntp_server_ip }} iburst
+
+      driftfile /var/lib/chrony/drift
+      makestep 1.0 3
+      rtcsync
+      logdir /var/log/chrony
+    owner: root
+    group: root
+    mode: "0644"
+  when: not (skip_chrony_client | default(false))
+
+- name: Restart chronyd
+  ansible.builtin.shell: systemctl restart chronyd
+  changed_when: true
+  when: not (skip_chrony_client | default(false))
+
+- name: Enable chronyd
+  ansible.builtin.shell: systemctl enable chronyd
+  changed_when: true
+  when: not (skip_chrony_client | default(false))

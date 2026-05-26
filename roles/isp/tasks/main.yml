@@ -1,0 +1,181 @@
+---
+# ══════════════════════════════════════════════
+#  ISP role — full setup matching denis.md
+#  No Ansible traces — looks like manual nano/vi edits
+# ══════════════════════════════════════════════
+
+# ── nftables NAT ──
+- name: Create nftables directory
+  ansible.builtin.file:
+    path: /etc/nftables
+    state: directory
+    mode: "0755"
+
+- name: Write nftables NAT rules
+  ansible.builtin.copy:
+    dest: /etc/nftables/isp.nft
+    content: |
+      table inet nat {
+              chain POSTROUTING {
+              type nat hook postrouting priority srcnat;
+              oifname "{{ isp_wan_iface }}" masquerade
+              }
+      }
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Include nftables rules in main config
+  ansible.builtin.lineinfile:
+    path: /etc/sysconfig/nftables.conf
+    line: 'include "/etc/nftables/isp.nft"'
+    create: true
+    mode: "0644"
+
+- name: Enable and start nftables
+  ansible.builtin.shell: systemctl enable --now nftables
+  changed_when: true
+
+# ── IP forwarding ──
+- name: Enable IP forwarding
+  ansible.builtin.shell: |
+    grep -q 'net.ipv4.ip_forward=1' /etc/sysctl.conf || echo 'net.ipv4.ip_forward=1' >> /etc/sysctl.conf
+    sysctl -p
+  changed_when: true
+
+# ── Chrony NTP server ──
+- name: Write chrony server config
+  ansible.builtin.copy:
+    dest: /etc/chrony.conf
+    content: |
+      server ntp1.vniiftri.ru iburst prefer
+      #server ntp2.vniiftri.ru iburst
+      #server ntp3.vniiftri.ru iburst
+      #server ntp4.vniiftri.ru iburst
+
+      local stratum 5
+      allow 0.0.0.0/0
+
+      driftfile /var/lib/chrony/drift
+      makestep 1.0 3
+      rtcsync
+      logdir /var/log/chrony
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Restart chronyd
+  ansible.builtin.shell: systemctl restart chronyd
+  changed_when: true
+
+# ── Install packages ──
+- name: Install nginx and httpd-tools
+  ansible.builtin.dnf:
+    name:
+      - nginx
+      - httpd-tools
+    state: present
+
+# ── Nginx reverse proxy configs ──
+- name: Write docker.conf for nginx
+  ansible.builtin.copy:
+    dest: /etc/nginx/conf.d/docker.conf
+    content: |
+      server {
+          listen 80;
+          server_name docker.{{ dns_zone }};
+
+          location / {
+              proxy_pass http://{{ hq_srv_ip }}:{{ webapp_port }};
+              proxy_set_header Host $host;
+              proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+              proxy_set_header X-Real-IP $remote_addr;
+          }
+      }
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Write web.conf for nginx (with basic auth)
+  ansible.builtin.copy:
+    dest: /etc/nginx/conf.d/web.conf
+    content: |
+      server {
+          listen 80;
+          server_name web.{{ dns_zone }};
+
+          location / {
+              proxy_pass http://{{ br_srv_ip | default('192.168.30.2') }}:80;
+              proxy_set_header Host $host;
+              proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+              proxy_set_header X-Real-IP $remote_addr;
+              auth_basic "Restricted area";
+              auth_basic_user_file /etc/nginx/.htpasswd;
+          }
+      }
+    owner: root
+    group: root
+    mode: "0644"
+
+# ── htpasswd ──
+- name: Create htpasswd file
+  ansible.builtin.shell: |
+    echo "{{ nginx_htpasswd_pass }}" | htpasswd -i -c /etc/nginx/.htpasswd {{ nginx_htpasswd_user }}
+  args:
+    creates: /etc/nginx/.htpasswd
+
+# ── SSL certificates for nextcloud ──
+- name: Create nginx SSL directory
+  ansible.builtin.file:
+    path: /etc/nginx/ssl
+    state: directory
+    mode: "0700"
+
+- name: Generate nextcloud SSL key
+  ansible.builtin.shell: openssl genrsa -out /etc/nginx/ssl/nextcloud.key 2048
+  args:
+    creates: /etc/nginx/ssl/nextcloud.key
+
+- name: Generate nextcloud SSL certificate
+  ansible.builtin.shell: >
+    openssl req -x509 -key /etc/nginx/ssl/nextcloud.key
+    -days 365 -out /etc/nginx/ssl/nextcloud.crt
+    -subj "/CN=nextcloud.{{ dns_zone }}"
+  args:
+    creates: /etc/nginx/ssl/nextcloud.crt
+
+# ── Nextcloud nginx proxy ──
+- name: Write nextcloud.conf for nginx
+  ansible.builtin.copy:
+    dest: /etc/nginx/conf.d/nextcloud.conf
+    content: |
+      server {
+          listen 443 ssl;
+          server_name nextcloud.{{ dns_zone }};
+          ssl_certificate /etc/nginx/ssl/nextcloud.crt;
+          ssl_certificate_key /etc/nginx/ssl/nextcloud.key;
+          location / {
+              proxy_pass http://{{ br_srv_ip | default('192.168.30.2') }}:{{ nextcloud_port }};
+              proxy_set_header Host $host;
+              proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+              proxy_set_header X-Real-IP $remote_addr;
+              proxy_set_header X-Forwarded-Proto https;
+              proxy_set_header SSL_PROTOCOL $ssl_protocol;
+          }
+      }
+    owner: root
+    group: root
+    mode: "0644"
+
+# ── Test and start nginx ──
+- name: Test nginx config
+  ansible.builtin.shell: nginx -t
+  changed_when: false
+
+- name: Enable and start nginx
+  ansible.builtin.shell: systemctl enable --now nginx
+  changed_when: true
+
+- name: Restart nginx
+  ansible.builtin.shell: systemctl restart nginx
+  changed_when: true

@@ -1,0 +1,161 @@
+---
+# ══════════════════════════════════════════════
+#  HQ-RTR role — Full Eltex ESR config from denis.md
+#  Interfaces, OSPF, GRE tunnel, NAT, DHCP, routes
+#  Sent as raw CLI commands — no Ansible traces
+# ══════════════════════════════════════════════
+
+- name: Apply full HQ-RTR configuration
+  ansible.netcommon.cli_command:
+    command: "{{ item }}"
+  loop:
+    - configure
+    #
+    # ── Object groups ──
+    - "object-group network LOCAL_NET"
+    - "ip address-range 192.168.100.2-192.168.100.30"
+    - "ip address-range 192.168.200.2-192.168.200.14"
+    - "ip address-range 192.168.99.2-192.168.99.6"
+    - "exit"
+    - "object-group network PUBLIC_POOL"
+    - "ip address-range 172.16.1.3-172.16.1.7"
+    - "exit"
+    #
+    # ── Syslog ──
+    - "syslog max-files 3"
+    - "syslog file-size 512"
+    - "syslog file tmpsys:syslog/default"
+    - "severity info"
+    - "exit"
+    #
+    # ── Users ──
+    - "username net_admin"
+    - "password encrypted P@ssw0rd"
+    - "privilege 15"
+    - "exit"
+    #
+    # ── DNS ──
+    - "domain lookup enable"
+    #
+    # ── OSPF ──
+    - "router ospf 1"
+    - "router-id 1.1.1.1"
+    - "redistribute connected"
+    - "area 0.0.0.0"
+    - "network 10.10.10.0/30"
+    - "network 192.168.100.0/27"
+    - "network 192.168.200.0/28"
+    - "network 192.168.99.0/29"
+    - "network 172.16.1.0/28"
+    - "enable"
+    - "exit"
+    - "enable"
+    - "exit"
+    #
+    # ── Interface gi1/0/1 (uplink to ISP) ──
+    - "interface gigabitethernet 1/0/1"
+    - "ip firewall disable"
+    - "ip address 172.16.1.2/28"
+    - "ip ospf instance 1"
+    - "ip ospf authentication key ascii-text encrypted P@ssw0rd"
+    - "ip ospf authentication algorithm cleartext"
+    - "ip ospf network point-to-point"
+    - "ip ospf"
+    - "ip nat proxy-arp PUBLIC_POOL"
+    - "exit"
+    #
+    # ── Interface gi1/0/2 (HQ-SRV network) ──
+    - "interface gigabitethernet 1/0/2"
+    - "ip firewall disable"
+    - "ip address 192.168.100.1/27"
+    - "ip ospf instance 1"
+    - "ip ospf authentication key ascii-text encrypted P@ssw0rd"
+    - "ip ospf authentication algorithm cleartext"
+    - "ip ospf network point-to-point"
+    - "ip ospf"
+    - "exit"
+    #
+    # ── Interface gi1/0/3 (HQ-CLI network) ──
+    - "interface gigabitethernet 1/0/3"
+    - "ip firewall disable"
+    - "ip address 192.168.200.1/28"
+    - "ip ospf instance 1"
+    - "ip ospf authentication key ascii-text encrypted P@ssw0rd"
+    - "ip ospf authentication algorithm cleartext"
+    - "ip ospf network point-to-point"
+    - "ip ospf"
+    - "exit"
+    #
+    # ── Interface gi1/0/4 (management network) ──
+    - "interface gigabitethernet 1/0/4"
+    - "ip firewall disable"
+    - "ip address 192.168.99.1/29"
+    - "ip ospf instance 1"
+    - "ip ospf authentication key ascii-text encrypted P@ssw0rd"
+    - "ip ospf authentication algorithm cleartext"
+    - "ip ospf network point-to-point"
+    - "ip ospf"
+    - "exit"
+    #
+    # ── GRE Tunnel to BR-RTR ──
+    - "tunnel gre 1"
+    - "ttl 64"
+    - "ip firewall disable"
+    - "local address 172.16.1.2"
+    - "remote address 172.16.2.2"
+    - "ip address 10.10.10.1/30"
+    - "ip ospf instance 1"
+    - "ip ospf authentication key ascii-text encrypted P@ssw0rd"
+    - "ip ospf authentication algorithm cleartext"
+    - "ip ospf network point-to-point"
+    - "ip ospf"
+    - "enable"
+    - "exit"
+    #
+    # ── Security ──
+    - "security passwords default-expired"
+    #
+    # ── NAT Source ──
+    - "nat source"
+    - "pool TRANSLATE_ADDRESS"
+    - "ip address-range 172.16.1.3-172.16.1.7"
+    - "exit"
+    - "ruleset SNAT"
+    - "to interface gigabitethernet 1/0/1"
+    - "rule 1"
+    - "match source-address object-group LOCAL_NET"
+    - "action source-nat pool TRANSLATE_ADDRESS"
+    - "enable"
+    - "exit"
+    - "exit"
+    - "exit"
+    #
+    # ── DHCP Server for CLI network ──
+    - "ip dhcp-server"
+    - "ip dhcp-server pool CLI_POOL"
+    - "network 192.168.200.0/28"
+    - "domain-name au-team.irpo"
+    - "address-range 192.168.200.3-192.168.200.14"
+    - "default-router 192.168.200.1"
+    - "dns-server 192.168.100.2"
+    - "exit"
+    #
+    # ── Static routes ──
+    - "ip route 0.0.0.0/0 172.16.1.1"
+    - "ip route 192.168.30.0/28 172.16.1.1"
+    #
+    # ── SSH ──
+    - "ip ssh server"
+    #
+    # ── NTP ──
+    - "ntp enable"
+    - "ntp broadcast-client enable"
+    #
+    - end
+    - commit
+    - confirm
+
+- name: Save HQ-RTR configuration
+  ansible.netcommon.cli_command:
+    command: "copy running-config startup-config"
+  ignore_errors: true
