@@ -25,9 +25,9 @@ hq_srv_mask: 27
 hq_srv_gw: 192.168.100.1
 hq_srv_dns: 192.168.100.2
 
-# HQ-CLI network: ≥16 addresses → /27 (30 usable, /28 only gives 14)
-hq_cli_net: 192.168.200.0/27
-hq_cli_mask: 27
+# HQ-CLI network: ≥16 addresses → /28
+hq_cli_net: 192.168.200.0/28
+hq_cli_mask: 28
 hq_cli_gw: 192.168.200.1
 
 # Management network: ≤8 addresses → /29

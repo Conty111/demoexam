@@ -247,3 +247,4 @@
     save_when: applied
     lines:
       - "ip route 0.0.0.0/0 {{ isp_to_hq }}"
+      - "ip route 192.168.30.0/28 {{ isp_to_hq }}"

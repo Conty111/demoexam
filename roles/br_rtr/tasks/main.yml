@@ -193,3 +193,7 @@
     save_when: applied
     lines:
       - "ip route 0.0.0.0/0 {{ isp_to_br }}"
+      - "ip route 192.168.100.0/27 {{ isp_to_br }}"
+      - "ip route 192.168.200.0/28 {{ isp_to_br }}"
+      # - "ip route 192.168.99.0/29 {{ isp_to_br }}"
+
