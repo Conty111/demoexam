@@ -2,14 +2,12 @@
 # ══════════════════════════════════════════════
 #  Eltex common role — base config for ESR routers
 #  Sets hostname only (NTP is in per-device roles)
+#  Uses esr_config module from eltex.esr collection
 # ══════════════════════════════════════════════
 
 - name: Set hostname on Eltex
-  ansible.netcommon.cli_command:
-    command: "{{ item }}"
-  loop:
-    - configure
-    - "hostname {{ hostname }}"
-    - end
-    - commit
-    - confirm
+  eltex.esr.esr_config:
+    lines:
+      - "hostname {{ hostname }}"
+    match: none
+    save_when: applied

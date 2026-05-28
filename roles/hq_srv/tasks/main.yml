@@ -214,23 +214,24 @@
 
 # ══════════ RAID 0 ══════════
 
-- name: Check for real block devices for RAID
-  ansible.builtin.shell: |
-    # Try to find two 1GB disks (sdb, sdc or vdb, vdc)
-    DISKS=""
-    for d in /dev/sdb /dev/sdc /dev/vdb /dev/vdc; do
-      [ -b "$d" ] && DISKS="$DISKS $d"
-    done
-    echo "$DISKS"
-  register: raid_disks
-  changed_when: false
-
-- name: Create RAID 0 array from real disks
+- name: Create RAID 0 array
   ansible.builtin.shell: |
     if [ ! -e /dev/md0 ]; then
-      DISKS=({{ raid_disks.stdout }})
-      if [ ${#DISKS[@]} -ge 2 ]; then
-        mdadm --create /dev/md0 --level=0 --raid-devices=2 ${DISKS[0]} ${DISKS[1]} --run
+      # Try to find two real 1GB disks
+      DISK1=""
+      DISK2=""
+      for d in /dev/sdb /dev/sdc /dev/vdb /dev/vdc; do
+        if [ -b "$d" ]; then
+          if [ -z "$DISK1" ]; then
+            DISK1="$d"
+          elif [ -z "$DISK2" ]; then
+            DISK2="$d"
+          fi
+        fi
+      done
+
+      if [ -n "$DISK1" ] && [ -n "$DISK2" ]; then
+        mdadm --create /dev/md0 --level=0 --raid-devices=2 "$DISK1" "$DISK2" --run
       else
         # Fallback: create loop devices
         [ -f /root/disk1.img ] || dd if=/dev/zero of=/root/disk1.img bs=1M count={{ raid_disk_size_mb }}
