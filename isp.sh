@@ -16,6 +16,9 @@ pip3 install paramiko netaddr jmespath
 cd "$(dirname "$0")"
 ansible-galaxy collection install -r requirements.yml --force
 
-wget -O /tmp/ansible-eltex.zip 'https://docs.eltex-co.ru/download/attachments/584030895/ansible.zip?version=1&api=v2'
-unzip /tmp/ansible-eltex.zip -d /tmp/eltex-collection
-ansible-galaxy collection install /tmp/eltex-collection/eltex-esr-*.tar.gz --force
+wget -O /tmp/ansible-eltex.zip 'https://docs.eltex-co.ru/download/attachments/584030895/ansible.zip?version=1&modificationDate=1741060301000&api=v2'
+unzip /tmp/ansible-eltex.zip -d ./eltex-collection
+cd ./eltex-collection 
+ansible-galaxy collection build --force .
+ansible-galaxy collection install --force eltex-esr-2.1.0.tar.gz
+rm eltex-esr-2.1.0.tar.gz--force
