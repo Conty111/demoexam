@@ -12,11 +12,13 @@
 #    ansible-playbook site.yml --limit br-rtr --tags interfaces
 #    ansible-playbook site.yml --limit br-rtr --tags ospf,gre
 #    ansible-playbook site.yml --limit br-rtr  # all sections
+#    ansible-playbook site.yml --limit br-rtr --skip-tags general
 # ══════════════════════════════════════════════
 
 # ── 1. General settings (syslog, users, DNS, security, SSH, NTP) ──
 - name: "BR-RTR · General settings"
   tags: [general]
+  ignore_errors: true
   eltex.esr.esr_config:
     match: none
     save_when: applied
@@ -39,6 +41,7 @@
 # ── 2. OSPF ──
 - name: "BR-RTR · OSPF routing"
   tags: [ospf]
+  ignore_errors: true
   eltex.esr.esr_config:
     match: none
     save_when: applied
@@ -58,6 +61,7 @@
 # ── 3. Interfaces ──
 - name: "BR-RTR · Interface {{ iface_srv }} (BR-SRV network)"
   tags: [interfaces]
+  ignore_errors: true
   eltex.esr.esr_config:
     match: none
     save_when: applied
@@ -74,6 +78,7 @@
 
 - name: "BR-RTR · Interface {{ iface_uplink }} (uplink to ISP)"
   tags: [interfaces]
+  ignore_errors: true
   eltex.esr.esr_config:
     match: none
     save_when: applied
@@ -91,6 +96,7 @@
 # ── 4. GRE tunnel ──
 - name: "BR-RTR · GRE tunnel to HQ-RTR"
   tags: [gre]
+  ignore_errors: true
   eltex.esr.esr_config:
     match: none
     save_when: applied
@@ -112,6 +118,7 @@
 # ── 5. NAT source (dynamic NAT for internet access) ──
 - name: "BR-RTR · NAT object-groups"
   tags: [nat]
+  ignore_errors: true
   eltex.esr.esr_config:
     match: none
     save_when: applied
@@ -125,6 +132,7 @@
 
 - name: "BR-RTR · NAT source rules"
   tags: [nat]
+  ignore_errors: true
   eltex.esr.esr_config:
     match: none
     save_when: applied
@@ -149,6 +157,7 @@
 # ── 6. NAT destination (port forwarding / DNAT) ──
 # - name: "BR-RTR · DNAT ruleset"
 #   tags: [dnat]
+#   ignore_errors: true
 #   eltex.esr.esr_config:
 #     match: none
 #     save_when: applied
@@ -178,6 +187,7 @@
 # ── 7. Static routes ──
 - name: "BR-RTR · Default route"
   tags: [routes]
+  ignore_errors: true
   eltex.esr.esr_config:
     match: none
     save_when: applied

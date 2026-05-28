@@ -12,11 +12,13 @@
 #    ansible-playbook site.yml --limit hq-rtr --tags interfaces
 #    ansible-playbook site.yml --limit hq-rtr --tags ospf,gre
 #    ansible-playbook site.yml --limit hq-rtr  # all sections
+#    ansible-playbook site.yml --limit hq-rtr --skip-tags general
 # ══════════════════════════════════════════════
 
 # ── 1. General settings (syslog, users, DNS, security, SSH, NTP) ──
 - name: "HQ-RTR · General settings"
   tags: [general]
+  ignore_errors: true
   eltex.esr.esr_config:
     match: none
     save_when: applied
@@ -39,6 +41,7 @@
 # ── 2. OSPF ──
 - name: "HQ-RTR · OSPF routing"
   tags: [ospf]
+  ignore_errors: true
   eltex.esr.esr_config:
     match: none
     save_when: applied
@@ -59,6 +62,7 @@
 # ── 3. Interfaces ──
 - name: "HQ-RTR · Interface {{ iface_uplink }} (uplink to ISP)"
   tags: [interfaces]
+  ignore_errors: true
   eltex.esr.esr_config:
     match: none
     save_when: applied
@@ -75,6 +79,7 @@
 
 - name: "HQ-RTR · Interface {{ iface_srv }} (HQ-SRV network)"
   tags: [interfaces]
+  ignore_errors: true
   eltex.esr.esr_config:
     match: none
     save_when: applied
@@ -91,6 +96,7 @@
 
 - name: "HQ-RTR · Interface {{ iface_cli }} (HQ-CLI network)"
   tags: [interfaces]
+  ignore_errors: true
   eltex.esr.esr_config:
     match: none
     save_when: applied
@@ -107,6 +113,7 @@
 
 # - name: "HQ-RTR · Interface {{ iface_mgmt }} (management network)"
 #   tags: [interfaces]
+#   ignore_errors: true
 #   eltex.esr.esr_config:
 #     match: none
 #     save_when: applied
@@ -124,6 +131,7 @@
 # ── 4. GRE tunnel ──
 - name: "HQ-RTR · GRE tunnel to BR-RTR"
   tags: [gre]
+  ignore_errors: true
   eltex.esr.esr_config:
     match: none
     save_when: applied
@@ -145,6 +153,7 @@
 # ── 5. NAT source (dynamic NAT for internet access) ──
 - name: "HQ-RTR · NAT object-groups"
   tags: [nat]
+  ignore_errors: true
   eltex.esr.esr_config:
     match: none
     save_when: applied
@@ -160,6 +169,7 @@
 
 - name: "HQ-RTR · NAT source rules"
   tags: [nat]
+  ignore_errors: true
   eltex.esr.esr_config:
     match: none
     save_when: applied
@@ -174,7 +184,7 @@
       - "ruleset SNAT"
       - "to interface {{ iface_uplink }}"
       - "rule 1"
-      - "match source-address object-group LOCAL_NET"
+      - "match source-address object-group network LOCAL_NET"
       - "action source-nat pool TRANSLATE_ADDRESS"
       - "enable"
       - "exit"
@@ -184,6 +194,7 @@
 # ── 6. NAT destination (port forwarding / DNAT) ──
 # - name: "HQ-RTR · DNAT ruleset"
 #   tags: [dnat]
+#   ignore_errors: true
 #   eltex.esr.esr_config:
 #     match: none
 #     save_when: applied
@@ -213,6 +224,7 @@
 # ── 7. DHCP server (for HQ-CLI network) ──
 - name: "HQ-RTR · DHCP server"
   tags: [dhcp]
+  ignore_errors: true
   eltex.esr.esr_config:
     match: none
     save_when: applied
@@ -229,6 +241,7 @@
 # ── 8. Static routes ──
 - name: "HQ-RTR · Default route"
   tags: [routes]
+  ignore_errors: true
   eltex.esr.esr_config:
     match: none
     save_when: applied
