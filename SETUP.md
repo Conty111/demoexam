@@ -2,31 +2,30 @@
 
 Все команды выполняются на **ISP**.
 
-## 1. Установить Ansible
-
-```bash
-dnf install -y ansible-core python3-pip sshpass git
-pip3 install paramiko netaddr jmespath
-```
-
-## 2. Установить Ansible-коллекции
+## 1. Установить Ansible и коллекции
 
 ```bash
 cd /root/demoexam
-ansible-galaxy collection install -r requirements.yml --force
+bash isp.sh
+```
 
-# Eltex ESR (https://docs.eltex-co.ru/pages/viewpage.action?pageId=584030895)
+Скрипт установит: wget, git, python3, pip, ansible-core, paramiko, netaddr и все коллекции из requirements.yml.
+
+## 2. Установить коллекцию Eltex ESR вручную
+
+```bash
+# Вариант 1: Из Galaxy
 ansible-galaxy collection install eltex.esr --force
 
-# Если eltex.esr нет в Galaxy — скачать и установить вручную:
-# wget -O /tmp/ansible-eltex.zip "https://docs.eltex-co.ru/download/attachments/584030895/ansible.zip?version=1&api=v2"
-# unzip /tmp/ansible-eltex.zip -d /tmp/eltex-collection
-# ansible-galaxy collection install /tmp/eltex-collection/eltex-esr-*.tar.gz --force
+# Вариант 2: Из архива (https://docs.eltex-co.ru/pages/viewpage.action?pageId=584030895)
+wget -O /tmp/ansible-eltex.zip "https://docs.eltex-co.ru/download/attachments/584030895/ansible.zip?version=1&api=v2"
+unzip /tmp/ansible-eltex.zip -d /tmp/eltex-collection
+ansible-galaxy collection install /tmp/eltex-collection/eltex-esr-*.tar.gz --force
 ```
 
 ## 3. Ручная подготовка (до Ansible)
 
-Перед запуском Ansible нужно вручную настроить статические IP на всех хостах (кроме HQ-CLI — он получит IP по DHCP после настройки HQ-RTR).
+Настроить статические IP на всех хостах (кроме HQ-CLI — он получит IP по DHCP после настройки HQ-RTR).
 
 После настройки статики — настроить SSH-доступ:
 
@@ -67,7 +66,7 @@ ansible-playbook site.yml --limit br-rtr
 
 ```bash
 # HQ-CLI получил IP по DHCP от HQ-RTR, теперь можно:
-ssh-copy-id root@192.168.200.2 # HQ-CLI
+ssh-copy-id root@192.168.200.2    # HQ-CLI
 ```
 
 ### Этап 3: Предустановка пакетов на серверах

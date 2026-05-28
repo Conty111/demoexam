@@ -7,7 +7,3 @@ collections:
     version: ">=5.0.0"
   - name: community.general
     version: ">=7.0.0"
-  # Eltex ESR collection for managing Eltex routers
-  # Docs: https://docs.eltex-co.ru/pages/viewpage.action?pageId=584030895
-  - name: eltex.esr
-    source: https://galaxy.ansible.com
