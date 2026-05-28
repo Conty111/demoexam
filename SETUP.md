@@ -24,22 +24,19 @@ ansible-galaxy collection install eltex.esr --force
 # ansible-galaxy collection install /tmp/eltex-collection/eltex-esr-*.tar.gz --force
 ```
 
-## 3. Настроить SSH-доступ
+## 3. Ручная подготовка (до Ansible)
+
+Перед запуском Ansible нужно вручную настроить статические IP на всех хостах (кроме HQ-CLI — он получит IP по DHCP после настройки HQ-RTR).
+
+После настройки статики — настроить SSH-доступ:
 
 ```bash
 [ -f ~/.ssh/id_rsa ] || ssh-keygen -t rsa -b 2048 -N "" -f ~/.ssh/id_rsa
 ssh-copy-id root@192.168.100.2    # HQ-SRV
 ssh-copy-id root@192.168.30.2     # BR-SRV
-# ssh-copy-id root@192.168.200.2  # HQ-CLI (после настройки DHCP на HQ-RTR)
 ```
 
-## 4. Предустановить пакеты
-
-```bash
-ansible-playbook preinstall.yml
-```
-
-## 5. Подготовить файлы из Additional.iso
+## 4. Подготовить файлы из Additional.iso
 
 ```bash
 # Docker-образы → BR-SRV
@@ -50,8 +47,53 @@ scp /mnt/docker/mariadb_latest.tar root@192.168.30.2:/home/user/docker/
 scp -r /mnt/web root@192.168.100.2:/home/user/web/
 ```
 
-## 6. Запуск
+## 5. Запуск — поэтапно
+
+### Этап 1: Сетевая инфраструктура
 
 ```bash
+# Предустановка пакетов на ISP (локально)
+ansible-playbook preinstall.yml --limit isp
+
+# ISP: NAT, NTP-сервер, IP forwarding
+ansible-playbook site.yml --limit isp
+
+# Роутеры: интерфейсы, OSPF, GRE-туннель, NAT, DHCP, port forwarding
+ansible-playbook site.yml --limit hq-rtr
+ansible-playbook site.yml --limit br-rtr
+```
+
+### Этап 2: После настройки сети — SSH к HQ-CLI
+
+```bash
+# HQ-CLI получил IP по DHCP от HQ-RTR, теперь можно:
+ssh-copy-id root@192.168.200.2 # HQ-CLI
+```
+
+### Этап 3: Предустановка пакетов на серверах
+
+```bash
+ansible-playbook preinstall.yml --limit hq-srv
+ansible-playbook preinstall.yml --limit hq-cli
+ansible-playbook preinstall.yml --limit br-srv
+```
+
+### Этап 4: Серверы и клиенты
+
+```bash
+# HQ-SRV: DNS, RAID, NFS, Apache web app
+ansible-playbook site.yml --limit hq-srv
+
+# HQ-CLI: NFS-клиент, Yandex Browser
+ansible-playbook site.yml --limit hq-cli
+
+# BR-SRV: Docker testapp, Samba
+ansible-playbook site.yml --limit br-srv
+```
+
+### Или всё сразу (если статика и SSH уже настроены)
+
+```bash
+ansible-playbook preinstall.yml
 ansible-playbook site.yml
 ```
