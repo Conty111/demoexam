@@ -6,6 +6,7 @@
 # ══════════════════════════════════════════════
 
 - name: Set hostname on Eltex
+  tags: [general]
   eltex.esr.esr_config:
     lines:
       - "hostname {{ hostname }}"
