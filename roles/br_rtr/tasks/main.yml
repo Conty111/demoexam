@@ -1,7 +1,8 @@
 ---
 # ══════════════════════════════════════════════
-#  BR-RTR role — Full Eltex ESR config from denis.md
-#  Interfaces, OSPF, GRE tunnel, NAT, routes
+#  BR-RTR role — Eltex ESR router
+#  Interfaces, OSPF, GRE tunnel, NAT,
+#  Port forwarding, routes
 # ══════════════════════════════════════════════
 
 - name: Apply full BR-RTR configuration
@@ -34,7 +35,7 @@
     # ── DNS ──
     - "domain lookup enable"
     #
-    # ── OSPF ──
+    # ── OSPF (link-state protocol with password protection) ──
     - "router ospf 1"
     - "router-id 2.2.2.2"
     - "redistribute connected"
@@ -47,7 +48,7 @@
     - "enable"
     - "exit"
     #
-    # ── Interface gi1/0/2 (BR-SRV network) ──
+    # ── Interface gi1/0/2 (BR-SRV network — 192.168.30.0/28) ──
     - "interface gigabitethernet 1/0/2"
     - "ip firewall disable"
     - "ip address 192.168.30.1/28"
@@ -58,7 +59,7 @@
     - "ip ospf"
     - "exit"
     #
-    # ── Interface gi1/0/3 (uplink to ISP) ──
+    # ── Interface gi1/0/3 (uplink to ISP — 172.16.2.0/28) ──
     - "interface gigabitethernet 1/0/3"
     - "ip firewall disable"
     - "ip address 172.16.2.2/28"
@@ -88,7 +89,7 @@
     # ── Security ──
     - "security passwords default-expired"
     #
-    # ── NAT Source ──
+    # ── NAT Source (dynamic NAT for internet access) ──
     - "nat source"
     - "pool TRANSLATE_ADDRESS"
     - "ip address-range 172.16.2.3-172.16.2.7"
@@ -103,11 +104,31 @@
     - "exit"
     - "exit"
     #
+    # ── NAT Destination (port forwarding) ──
+    # Port 8080 → BR-SRV:8080 (testapp Docker)
+    - "nat destination"
+    - "ruleset DNAT"
+    - "to interface gigabitethernet 1/0/3"
+    - "rule 1"
+    - "match destination-address 172.16.2.2/32"
+    - "match destination-port 8080"
+    - "match protocol tcp"
+    - "action destination-nat ip-address 192.168.30.2 port 8080"
+    - "enable"
+    - "exit"
+    # Port 2026 → BR-SRV:2026 (SSH)
+    - "rule 2"
+    - "match destination-address 172.16.2.2/32"
+    - "match destination-port 2026"
+    - "match protocol tcp"
+    - "action destination-nat ip-address 192.168.30.2 port 2026"
+    - "enable"
+    - "exit"
+    - "exit"
+    - "exit"
+    #
     # ── Static routes ──
     - "ip route 0.0.0.0/0 172.16.2.1"
-    - "ip route 192.168.100.0/27 172.16.2.1"
-    - "ip route 192.168.200.0/28 172.16.2.1"
-    - "ip route 192.168.99.0/29 172.16.2.1"
     #
     # ── SSH ──
     - "ip ssh server"

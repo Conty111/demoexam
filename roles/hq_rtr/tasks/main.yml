@@ -1,8 +1,8 @@
 ---
 # ══════════════════════════════════════════════
-#  HQ-RTR role — Full Eltex ESR config from denis.md
-#  Interfaces, OSPF, GRE tunnel, NAT, DHCP, routes
-#  Sent as raw CLI commands — no Ansible traces
+#  HQ-RTR role — Eltex ESR router
+#  Interfaces, OSPF, GRE tunnel, NAT, DHCP,
+#  Port forwarding, routes
 # ══════════════════════════════════════════════
 
 - name: Apply full HQ-RTR configuration
@@ -14,7 +14,7 @@
     # ── Object groups ──
     - "object-group network LOCAL_NET"
     - "ip address-range 192.168.100.2-192.168.100.30"
-    - "ip address-range 192.168.200.2-192.168.200.14"
+    - "ip address-range 192.168.200.2-192.168.200.30"
     - "ip address-range 192.168.99.2-192.168.99.6"
     - "exit"
     - "object-group network PUBLIC_POOL"
@@ -37,14 +37,14 @@
     # ── DNS ──
     - "domain lookup enable"
     #
-    # ── OSPF ──
+    # ── OSPF (link-state protocol with password protection) ──
     - "router ospf 1"
     - "router-id 1.1.1.1"
     - "redistribute connected"
     - "area 0.0.0.0"
     - "network 10.10.10.0/30"
     - "network 192.168.100.0/27"
-    - "network 192.168.200.0/28"
+    - "network 192.168.200.0/27"
     - "network 192.168.99.0/29"
     - "network 172.16.1.0/28"
     - "enable"
@@ -52,7 +52,7 @@
     - "enable"
     - "exit"
     #
-    # ── Interface gi1/0/1 (uplink to ISP) ──
+    # ── Interface gi1/0/1 (uplink to ISP — 172.16.1.0/28) ──
     - "interface gigabitethernet 1/0/1"
     - "ip firewall disable"
     - "ip address 172.16.1.2/28"
@@ -64,7 +64,7 @@
     - "ip nat proxy-arp PUBLIC_POOL"
     - "exit"
     #
-    # ── Interface gi1/0/2 (HQ-SRV network) ──
+    # ── Interface gi1/0/2 (HQ-SRV network — 192.168.100.0/27) ──
     - "interface gigabitethernet 1/0/2"
     - "ip firewall disable"
     - "ip address 192.168.100.1/27"
@@ -75,10 +75,10 @@
     - "ip ospf"
     - "exit"
     #
-    # ── Interface gi1/0/3 (HQ-CLI network) ──
+    # ── Interface gi1/0/3 (HQ-CLI network — 192.168.200.0/27) ──
     - "interface gigabitethernet 1/0/3"
     - "ip firewall disable"
-    - "ip address 192.168.200.1/28"
+    - "ip address 192.168.200.1/27"
     - "ip ospf instance 1"
     - "ip ospf authentication key ascii-text encrypted P@ssw0rd"
     - "ip ospf authentication algorithm cleartext"
@@ -86,7 +86,7 @@
     - "ip ospf"
     - "exit"
     #
-    # ── Interface gi1/0/4 (management network) ──
+    # ── Interface gi1/0/4 (management network — 192.168.99.0/29) ──
     - "interface gigabitethernet 1/0/4"
     - "ip firewall disable"
     - "ip address 192.168.99.1/29"
@@ -115,7 +115,7 @@
     # ── Security ──
     - "security passwords default-expired"
     #
-    # ── NAT Source ──
+    # ── NAT Source (dynamic NAT for internet access) ──
     - "nat source"
     - "pool TRANSLATE_ADDRESS"
     - "ip address-range 172.16.1.3-172.16.1.7"
@@ -130,19 +130,41 @@
     - "exit"
     - "exit"
     #
-    # ── DHCP Server for CLI network ──
+    # ── NAT Destination (port forwarding) ──
+    # Port 8080 → HQ-SRV:80 (web app Apache)
+    - "nat destination"
+    - "ruleset DNAT"
+    - "to interface gigabitethernet 1/0/1"
+    - "rule 1"
+    - "match destination-address 172.16.1.2/32"
+    - "match destination-port 8080"
+    - "match protocol tcp"
+    - "action destination-nat ip-address 192.168.100.2 port 80"
+    - "enable"
+    - "exit"
+    # Port 2026 → HQ-SRV:2026 (SSH)
+    - "rule 2"
+    - "match destination-address 172.16.1.2/32"
+    - "match destination-port 2026"
+    - "match protocol tcp"
+    - "action destination-nat ip-address 192.168.100.2 port 2026"
+    - "enable"
+    - "exit"
+    - "exit"
+    - "exit"
+    #
+    # ── DHCP Server for HQ-CLI network (192.168.200.0/27) ──
     - "ip dhcp-server"
     - "ip dhcp-server pool CLI_POOL"
-    - "network 192.168.200.0/28"
-    - "domain-name au-team.irpo"
-    - "address-range 192.168.200.3-192.168.200.14"
+    - "network 192.168.200.0/27"
+    - "domain-name sirius-exam.org"
+    - "address-range 192.168.200.2-192.168.200.30"
     - "default-router 192.168.200.1"
     - "dns-server 192.168.100.2"
     - "exit"
     #
     # ── Static routes ──
     - "ip route 0.0.0.0/0 172.16.1.1"
-    - "ip route 192.168.30.0/28 172.16.1.1"
     #
     # ── SSH ──
     - "ip ssh server"

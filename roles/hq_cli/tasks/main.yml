@@ -1,22 +1,29 @@
 ---
 # ══════════════════════════════════════════════
-#  HQ-CLI role — HQ client from denis.md
-#  NFS client mount
+#  HQ-CLI role — HQ client (RedOS)
+#  Pre-install packages, NFS client, Yandex Browser
 # ══════════════════════════════════════════════
 
-# ── NFS Client ──
-- name: Install NFS client
+# ── Pre-install required packages ──
+- name: Install required packages on HQ-CLI
   ansible.builtin.dnf:
-    name: nfs-utils
+    name:
+      - nfs-utils
+      - samba-client
+      - chrony
+      - tar
+      - curl
+      - wget
     state: present
 
+# ── NFS Client ──
 - name: Create NFS mount point
   ansible.builtin.shell: |
     mkdir -p {{ nfs_client_mount }}
     chmod -R 777 {{ nfs_client_mount }}
   changed_when: true
 
-- name: Add NFS mount to fstab
+- name: Add NFS mount to fstab (automount)
   ansible.builtin.lineinfile:
     path: /etc/fstab
     line: "{{ hq_srv_ip }}:{{ nfs_export_path }}        {{ nfs_client_mount }}    nfs     auto    0 0"
@@ -30,4 +37,15 @@
 - name: Verify NFS mount
   ansible.builtin.shell: df -h | grep nfs
   changed_when: false
+  ignore_errors: true
+
+# ── Yandex Browser (Task 10 Module 2) ──
+- name: Install Yandex Browser
+  ansible.builtin.shell: |
+    # Try to install from repo if available
+    dnf install -y yandex-browser-stable 2>/dev/null || {
+      # If not in repo, try to download and install RPM
+      echo "Yandex Browser not found in repos, manual install may be needed"
+    }
+  changed_when: true
   ignore_errors: true

@@ -1,59 +1,68 @@
 ---
 # ══════════════════════════════════════════════
-#  Global variables — Demo Exam
+#  Global variables — Demo Exam (sirius-exam.org)
 # ══════════════════════════════════════════════
 
-domain: au-team.irpo
-dns_domain: au-team.irpo
+domain: sirius-exam.org
+dns_domain: sirius-exam.org
+dns_zone: sirius-exam.org
 timezone: Europe/Moscow
 
 # ── Network addressing ──
 # ISP links
-isp_wan_iface: enp0s3                # WAN interface (NAT masquerade)
+isp_wan_iface: enp0s3                # WAN interface (DHCP from provider)
 
-# HQ network
+# ISP-facing addresses (172.16.x.0/28)
+isp_to_hq: 172.16.1.1
+isp_to_br: 172.16.2.1
+hq_rtr_uplink: 172.16.1.2
+br_rtr_uplink: 172.16.2.2
+
+# HQ-SRV network: ≤32 addresses → /27
+hq_srv_net: 192.168.100.0/27
 hq_srv_ip: 192.168.100.2
 hq_srv_mask: 27
 hq_srv_gw: 192.168.100.1
 hq_srv_dns: 192.168.100.2
 
-hq_cli_net: 192.168.200.0/28
+# HQ-CLI network: ≥16 addresses → /27 (30 usable, /28 only gives 14)
+hq_cli_net: 192.168.200.0/27
+hq_cli_mask: 27
 hq_cli_gw: 192.168.200.1
 
+# Management network: ≤8 addresses → /29
 hq_mgmt_net: 192.168.99.0/29
+hq_mgmt_mask: 29
 
-# Branch network
+# Branch network: ≤16 addresses → /28
+br_srv_net: 192.168.30.0/28
 br_srv_ip: 192.168.30.2
 br_srv_mask: 28
 br_srv_gw: 192.168.30.1
 br_srv_dns: 192.168.100.2
 
-# ISP-facing addresses
-hq_rtr_uplink: 172.16.1.2
-br_rtr_uplink: 172.16.2.2
-isp_to_hq: 172.16.1.1
-isp_to_br: 172.16.2.1
-
 # GRE tunnel
 gre_hq_ip: 10.10.10.1/30
 gre_br_ip: 10.10.10.2/30
 
-# NTP
+# NTP (ISP is the NTP server)
 ntp_server_ip: 172.16.1.1
 
 # ── Users ──
 sshuser_name: sshuser
-sshuser_uid: 1010
+sshuser_uid: 2026
 sshuser_password: "P@ssw0rd"
 
+netadmin_name: net_admin
+netadmin_password: "P@ssw0rd"
+
 # ── SSH ──
-ssh_port: 2024
+ssh_port: 2026
 ssh_max_auth_tries: 2
 ssh_banner_text: "Authorized access only"
 
 # ── DNS (BIND on HQ-SRV) ──
-dns_zone: au-team.irpo
-dns_forwarders: "8.8.8.8"
+dns_forwarders: "77.88.8.7"
 
 # ── RAID (HQ-SRV) ──
 raid_disk_size_mb: 1024
@@ -61,28 +70,27 @@ raid_disk_size_mb: 1024
 # ── NFS ──
 nfs_export_path: /raid/nfs
 nfs_client_mount: /mnt/nfs
-nfs_allowed_net: "192.168.200.0/28"
+nfs_allowed_net: "192.168.200.0/27"
 
-# ── Docker / Web app (HQ-SRV) ──
-webapp_db_host: 192.168.100.2
-webapp_db_port: 3306
-webapp_db_name: testdb
-webapp_db_user: test
+# ── Docker testapp (BR-SRV) ──
+testapp_db_name: testdb
+testapp_db_user: test
+testapp_db_pass: "P@ssw0rd"
+testapp_port: 8080
+
+# ── Web app Apache (HQ-SRV) ──
+webapp_db_name: webdb
+webapp_db_user: web
 webapp_db_pass: "P@ssw0rd"
+webapp_mariadb_root_pass: "P@ssw0rd"
 webapp_port: 8080
 
-# ── Web app (BR-SRV — Apache + PHP + MariaDB) ──
-br_web_db_name: webdb
-br_web_db_user: web
-br_web_db_pass: "P@ssw0rd"
-br_mariadb_root_pass: "P@ssw0rd"
-
-# ── Nextcloud (BR-SRV) ──
-nextcloud_db_name: nextcloud
-nextcloud_db_user: nextcloud
-nextcloud_db_pass: "P@ssw0rd"
-nextcloud_port: 8081
+# ── Samba (BR-SRV) ──
+samba_domain: sirius-exam.org
 
 # ── Nginx reverse proxy (ISP) ──
 nginx_htpasswd_user: WEB
 nginx_htpasswd_pass: "P@ssw0rd"
+
+# ── DHCP (HQ-RTR for HQ-CLI) ──
+dhcp_dns_suffix: sirius-exam.org

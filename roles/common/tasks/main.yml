@@ -1,7 +1,7 @@
 ---
 # ══════════════════════════════════════════════
 #  Common role — ALL Linux hosts
-#  No traces of Ansible — looks like manual setup
+#  Hostname, timezone, SELinux, users, SSH, NTP
 # ══════════════════════════════════════════════
 
 # ── Hostname ──
@@ -26,51 +26,95 @@
   changed_when: true
   failed_when: false
 
-# ── Create sshuser ──
+# ── Create sshuser (on servers HQ-SRV and BR-SRV) ──
 - name: Create sshuser account
   ansible.builtin.shell: |
     id {{ sshuser_name }} &>/dev/null || useradd {{ sshuser_name }} -u {{ sshuser_uid }}
   changed_when: true
+  when: inventory_hostname in ['hq-srv', 'br-srv']
 
 - name: Set sshuser password
   ansible.builtin.shell: echo "{{ sshuser_name }}:{{ sshuser_password }}" | chpasswd
   changed_when: true
   no_log: true
+  when: inventory_hostname in ['hq-srv', 'br-srv']
 
 - name: Add sshuser to wheel group
   ansible.builtin.shell: usermod -a -G wheel {{ sshuser_name }}
   changed_when: true
+  when: inventory_hostname in ['hq-srv', 'br-srv']
 
-# ── SSH hardening ──
+- name: Allow sshuser to run sudo without password
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/sshuser
+    content: "{{ sshuser_name }} ALL=(ALL) NOPASSWD: ALL\n"
+    owner: root
+    group: root
+    mode: "0440"
+  when: inventory_hostname in ['hq-srv', 'br-srv']
+
+# ── Create net_admin on ISP (Linux router) ──
+- name: Create net_admin account on ISP
+  ansible.builtin.shell: |
+    id {{ netadmin_name }} &>/dev/null || useradd {{ netadmin_name }}
+  changed_when: true
+  when: inventory_hostname == 'isp'
+
+- name: Set net_admin password on ISP
+  ansible.builtin.shell: echo "{{ netadmin_name }}:{{ netadmin_password }}" | chpasswd
+  changed_when: true
+  no_log: true
+  when: inventory_hostname == 'isp'
+
+- name: Add net_admin to wheel group on ISP
+  ansible.builtin.shell: usermod -a -G wheel {{ netadmin_name }}
+  changed_when: true
+  when: inventory_hostname == 'isp'
+
+- name: Allow net_admin to run sudo without password on ISP
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/net_admin
+    content: "{{ netadmin_name }} ALL=(ALL) NOPASSWD: ALL\n"
+    owner: root
+    group: root
+    mode: "0440"
+  when: inventory_hostname == 'isp'
+
+# ── SSH hardening (on servers HQ-SRV and BR-SRV) ──
 - name: Configure SSH port
   ansible.builtin.lineinfile:
     path: /etc/ssh/sshd_config
     regexp: '^#?\s*Port\s'
     line: "Port {{ ssh_port }}"
+  when: inventory_hostname in ['hq-srv', 'br-srv']
 
 - name: Configure SSH MaxAuthTries
   ansible.builtin.lineinfile:
     path: /etc/ssh/sshd_config
     regexp: '^#?\s*MaxAuthTries\s'
     line: "MaxAuthTries {{ ssh_max_auth_tries }}"
+  when: inventory_hostname in ['hq-srv', 'br-srv']
 
 - name: Configure SSH AllowUsers
   ansible.builtin.lineinfile:
     path: /etc/ssh/sshd_config
     regexp: '^#?\s*AllowUsers\s'
     line: "AllowUsers {{ sshuser_name }}"
+  when: inventory_hostname in ['hq-srv', 'br-srv']
 
 - name: Disable root login via SSH
   ansible.builtin.lineinfile:
     path: /etc/ssh/sshd_config
     regexp: '^#?\s*PermitRootLogin\s'
     line: "PermitRootLogin no"
+  when: inventory_hostname in ['hq-srv', 'br-srv']
 
 - name: Configure SSH banner path
   ansible.builtin.lineinfile:
     path: /etc/ssh/sshd_config
     regexp: '^#?\s*Banner\s'
     line: "Banner /root/banner"
+  when: inventory_hostname in ['hq-srv', 'br-srv']
 
 - name: Create SSH banner file
   ansible.builtin.copy:
@@ -79,10 +123,12 @@
     owner: root
     group: root
     mode: "0644"
+  when: inventory_hostname in ['hq-srv', 'br-srv']
 
 - name: Restart sshd
   ansible.builtin.shell: systemctl restart sshd
   changed_when: true
+  when: inventory_hostname in ['hq-srv', 'br-srv']
 
 # ── Chrony NTP client (skipped on ISP — it runs its own NTP server) ──
 - name: Install chrony

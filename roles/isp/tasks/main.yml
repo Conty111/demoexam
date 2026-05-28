@@ -1,8 +1,23 @@
 ---
 # ══════════════════════════════════════════════
-#  ISP role — full setup matching denis.md
-#  No Ansible traces — looks like manual nano/vi edits
+#  ISP role — Linux router (RedOS)
+#  NAT, IP forwarding, Chrony NTP server,
+#  Nginx reverse proxy, htpasswd auth
 # ══════════════════════════════════════════════
+
+# ── Pre-install required packages ──
+- name: Install required packages on ISP
+  ansible.builtin.dnf:
+    name:
+      - nftables
+      - nginx
+      - httpd-tools
+      - chrony
+      - bind-utils
+      - tar
+      - curl
+      - wget
+    state: present
 
 # ── nftables NAT ──
 - name: Create nftables directory
@@ -11,7 +26,7 @@
     state: directory
     mode: "0755"
 
-- name: Write nftables NAT rules
+- name: Write nftables NAT rules (masquerade for HQ-RTR and BR-RTR)
   ansible.builtin.copy:
     dest: /etc/nftables/isp.nft
     content: |
@@ -43,15 +58,12 @@
     sysctl -p
   changed_when: true
 
-# ── Chrony NTP server ──
+# ── Chrony NTP server (stratum 5) ──
 - name: Write chrony server config
   ansible.builtin.copy:
     dest: /etc/chrony.conf
     content: |
       server ntp1.vniiftri.ru iburst prefer
-      #server ntp2.vniiftri.ru iburst
-      #server ntp3.vniiftri.ru iburst
-      #server ntp4.vniiftri.ru iburst
 
       local stratum 5
       allow 0.0.0.0/0
@@ -68,35 +80,16 @@
   ansible.builtin.shell: systemctl restart chronyd
   changed_when: true
 
-# ── Install packages ──
-- name: Install nginx and httpd-tools
-  ansible.builtin.dnf:
-    name:
-      - nginx
-      - httpd-tools
-    state: present
+- name: Enable chronyd
+  ansible.builtin.shell: systemctl enable chronyd
+  changed_when: true
 
 # ── Nginx reverse proxy configs ──
-- name: Write docker.conf for nginx
-  ansible.builtin.copy:
-    dest: /etc/nginx/conf.d/docker.conf
-    content: |
-      server {
-          listen 80;
-          server_name docker.{{ dns_zone }};
+# Task 8: web.sirius-exam.org → HQ-SRV:80 (Apache web app)
+# Task 8: docker.sirius-exam.org → BR-SRV via BR-RTR:8080 (testapp)
+# Task 9: web-based auth for web.sirius-exam.org
 
-          location / {
-              proxy_pass http://{{ hq_srv_ip }}:{{ webapp_port }};
-              proxy_set_header Host $host;
-              proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-              proxy_set_header X-Real-IP $remote_addr;
-          }
-      }
-    owner: root
-    group: root
-    mode: "0644"
-
-- name: Write web.conf for nginx (with basic auth)
+- name: Write web.conf for nginx (HQ-SRV web app with basic auth)
   ansible.builtin.copy:
     dest: /etc/nginx/conf.d/web.conf
     content: |
@@ -105,7 +98,7 @@
           server_name web.{{ dns_zone }};
 
           location / {
-              proxy_pass http://{{ br_srv_ip | default('192.168.30.2') }}:80;
+              proxy_pass http://{{ hq_rtr_uplink }}:{{ webapp_port }};
               proxy_set_header Host $host;
               proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
               proxy_set_header X-Real-IP $remote_addr;
@@ -117,55 +110,31 @@
     group: root
     mode: "0644"
 
-# ── htpasswd ──
-- name: Create htpasswd file
-  ansible.builtin.shell: |
-    echo "{{ nginx_htpasswd_pass }}" | htpasswd -i -c /etc/nginx/.htpasswd {{ nginx_htpasswd_user }}
-  args:
-    creates: /etc/nginx/.htpasswd
-
-# ── SSL certificates for nextcloud ──
-- name: Create nginx SSL directory
-  ansible.builtin.file:
-    path: /etc/nginx/ssl
-    state: directory
-    mode: "0700"
-
-- name: Generate nextcloud SSL key
-  ansible.builtin.shell: openssl genrsa -out /etc/nginx/ssl/nextcloud.key 2048
-  args:
-    creates: /etc/nginx/ssl/nextcloud.key
-
-- name: Generate nextcloud SSL certificate
-  ansible.builtin.shell: >
-    openssl req -x509 -key /etc/nginx/ssl/nextcloud.key
-    -days 365 -out /etc/nginx/ssl/nextcloud.crt
-    -subj "/CN=nextcloud.{{ dns_zone }}"
-  args:
-    creates: /etc/nginx/ssl/nextcloud.crt
-
-# ── Nextcloud nginx proxy ──
-- name: Write nextcloud.conf for nginx
+- name: Write docker.conf for nginx (BR-SRV testapp)
   ansible.builtin.copy:
-    dest: /etc/nginx/conf.d/nextcloud.conf
+    dest: /etc/nginx/conf.d/docker.conf
     content: |
       server {
-          listen 443 ssl;
-          server_name nextcloud.{{ dns_zone }};
-          ssl_certificate /etc/nginx/ssl/nextcloud.crt;
-          ssl_certificate_key /etc/nginx/ssl/nextcloud.key;
+          listen 80;
+          server_name docker.{{ dns_zone }};
+
           location / {
-              proxy_pass http://{{ br_srv_ip | default('192.168.30.2') }}:{{ nextcloud_port }};
+              proxy_pass http://{{ br_rtr_uplink }}:{{ testapp_port }};
               proxy_set_header Host $host;
               proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
               proxy_set_header X-Real-IP $remote_addr;
-              proxy_set_header X-Forwarded-Proto https;
-              proxy_set_header SSL_PROTOCOL $ssl_protocol;
           }
       }
     owner: root
     group: root
     mode: "0644"
+
+# ── htpasswd for web-based auth ──
+- name: Create htpasswd file
+  ansible.builtin.shell: |
+    echo "{{ nginx_htpasswd_pass }}" | htpasswd -i -c /etc/nginx/.htpasswd {{ nginx_htpasswd_user }}
+  args:
+    creates: /etc/nginx/.htpasswd
 
 # ── Test and start nginx ──
 - name: Test nginx config

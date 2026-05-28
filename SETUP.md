@@ -1,81 +1,57 @@
-# Подготовка ISP к запуску Ansible
+# Подготовка к запуску
 
-Этот файл описывает, что нужно сделать на ISP **до** запуска playbook.
+Все команды выполняются на **ISP**.
 
-## 1. Установить зависимости
+## 1. Установить Ansible
 
 ```bash
-# Включить EPEL (если не включён)
-dnf install -y git epel-release ansible-core python3-pip
-
-# Установить необходимые Python-библиотеки
-pip3 install paramiko netaddr
+dnf install -y ansible-core python3-pip sshpass git
+pip3 install paramiko netaddr jmespath
 ```
 
-## 2. Установить Ansible Galaxy collections
+## 2. Установить Ansible-коллекции
 
 ```bash
-cd ./demoexam
-ansible-galaxy collection install -r requirements.yml
+cd /root/demoexam
+ansible-galaxy collection install -r requirements.yml --force
+
+# Eltex ESR (https://docs.eltex-co.ru/pages/viewpage.action?pageId=584030895)
+ansible-galaxy collection install eltex.esr --force
+
+# Если eltex.esr нет в Galaxy — скачать и установить вручную:
+# wget -O /tmp/ansible-eltex.zip "https://docs.eltex-co.ru/download/attachments/584030895/ansible.zip?version=1&api=v2"
+# unzip /tmp/ansible-eltex.zip -d /tmp/eltex-collection
+# ansible-galaxy collection install /tmp/eltex-collection/eltex-esr-*.tar.gz --force
 ```
 
-## 3. Настроить SSH-доступ к хостам
-
-Ansible подключается к удалённым хостам по SSH. Нужно обеспечить доступ **от root@ISP** ко всем Linux-хостам.
+## 3. Настроить SSH-доступ
 
 ```bash
-# Сгенерировать SSH-ключ (если нет)
-ssh-keygen -t rsa -b 2048 -N "" -f ~/.ssh/id_rsa
-
-# Скопировать ключ на все Linux-хосты
+[ -f ~/.ssh/id_rsa ] || ssh-keygen -t rsa -b 2048 -N "" -f ~/.ssh/id_rsa
 ssh-copy-id root@192.168.100.2    # HQ-SRV
-ssh-copy-id root@192.168.200.3    # HQ-CLI (если уже получил IP по DHCP)
 ssh-copy-id root@192.168.30.2     # BR-SRV
+# ssh-copy-id root@192.168.200.2  # HQ-CLI (после настройки DHCP на HQ-RTR)
 ```
 
-> **Примечание:** HQ-CLI получает IP по DHCP от HQ-RTR. Если DHCP ещё не настроен,
-> сначала запустите playbook для HQ-RTR (`ansible-playbook site.yml --limit hq-rtr`),
-> затем настройте SSH-доступ к HQ-CLI.
+## 4. Предустановить пакеты
 
-## 4. Подготовить Docker-образы (для HQ-SRV и BR-SRV)
-
-На HQ-SRV должны быть загружены Docker-образы:
 ```bash
-# На HQ-SRV:
-docker load < /path/to/site_latest.tar
-docker load < /path/to/mariadb_latest.tar
+ansible-playbook preinstall.yml
 ```
 
-На BR-SRV должны быть загружены Docker-образы:
+## 5. Подготовить файлы из Additional.iso
+
 ```bash
-# На BR-SRV:
-docker load < /path/to/nextcloud.tar
-docker load < /path/to/mysql.tar
+# Docker-образы → BR-SRV
+scp /mnt/docker/site_latest.tar root@192.168.30.2:/home/user/docker/
+scp /mnt/docker/mariadb_latest.tar root@192.168.30.2:/home/user/docker/
+
+# Web-файлы → HQ-SRV
+scp -r /mnt/web root@192.168.100.2:/home/user/web/
 ```
-
-## 5. Подготовить web-файлы (для BR-SRV)
-
-На BR-SRV в `/home/user/web/` должны лежать:
-- `dump.sql` — дамп базы данных
-- `index.php` — главная страница
-- `logo.png` — логотип
 
 ## 6. Запуск
 
 ```bash
-cd /root/demoexam
-
-# Проверить подключение ко всем хостам
-ansible all -m ping
-
-# Запустить всё
 ansible-playbook site.yml
-
-# Или по отдельности (рекомендуемый порядок):
-ansible-playbook site.yml --limit isp       # 1. Сначала ISP (NTP сервер, NAT)
-ansible-playbook site.yml --limit hq-rtr    # 2. HQ-RTR (маршрутизация, DHCP)
-ansible-playbook site.yml --limit br-rtr    # 3. BR-RTR (маршрутизация)
-ansible-playbook site.yml --limit hq-srv    # 4. HQ-SRV (DNS, RAID, NFS, Docker)
-ansible-playbook site.yml --limit hq-cli    # 5. HQ-CLI (NFS client)
-ansible-playbook site.yml --limit br-srv    # 6. BR-SRV (Apache, Nextcloud)
 ```

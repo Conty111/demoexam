@@ -1,6 +1,6 @@
 ---
 # ══════════════════════════════════════════════
-#  Demo Exam — Main Playbook
+#  Demo Exam (sirius-exam.org) — Main Playbook
 #  Configures all 6 VMs for the exam scenario
 #
 #  Usage:
@@ -22,31 +22,7 @@
     - common
     - isp
 
-# ── 2. HQ-SRV (HQ server — RedOS) ──
-- name: Configure HQ-SRV
-  hosts: hq-srv
-  become: true
-  roles:
-    - common
-    - hq_srv
-
-# ── 3. HQ-CLI (HQ client — RedOS) ──
-- name: Configure HQ-CLI
-  hosts: hq-cli
-  become: true
-  roles:
-    - common
-    - hq_cli
-
-# ── 4. BR-SRV (Branch server — RedOS) ──
-- name: Configure BR-SRV
-  hosts: br-srv
-  become: true
-  roles:
-    - common
-    - br_srv
-
-# ── 5. HQ-RTR (HQ router — Eltex ESR) ──
+# ── 2. HQ-RTR (HQ router — Eltex ESR) ──
 - name: Configure HQ-RTR
   hosts: hq-rtr
   gather_facts: false
@@ -54,10 +30,37 @@
     - eltex_common
     - hq_rtr
 
-# ── 6. BR-RTR (Branch router — Eltex ESR) ──
+# ── 3. BR-RTR (Branch router — Eltex ESR) ──
 - name: Configure BR-RTR
   hosts: br-rtr
   gather_facts: false
   roles:
     - eltex_common
     - br_rtr
+
+# ── 4. HQ-SRV (HQ server — RedOS) ──
+#    DNS (BIND), RAID0, NFS server, Apache + PHP + MariaDB web app
+- name: Configure HQ-SRV
+  hosts: hq-srv
+  become: true
+  roles:
+    - common
+    - hq_srv
+
+# ── 5. HQ-CLI (HQ client — RedOS) ──
+#    NFS client, Yandex Browser
+- name: Configure HQ-CLI
+  hosts: hq-cli
+  become: true
+  roles:
+    - common
+    - hq_cli
+
+# ── 6. BR-SRV (Branch server — RedOS) ──
+#    Docker testapp + MariaDB, Samba
+- name: Configure BR-SRV
+  hosts: br-srv
+  become: true
+  roles:
+    - common
+    - br_srv

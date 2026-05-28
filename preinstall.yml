@@ -1,0 +1,75 @@
+---
+# ══════════════════════════════════════════════
+#  Pre-install packages on all Linux hosts
+#  Run BEFORE site.yml to ensure all dependencies are available
+#
+#  Usage:
+#    ansible-playbook preinstall.yml
+#    ansible-playbook preinstall.yml --limit isp
+#    ansible-playbook preinstall.yml --limit linux
+# ══════════════════════════════════════════════
+
+- name: Pre-install packages on ISP
+  hosts: isp
+  become: true
+  tasks:
+    - name: Install ISP packages
+      ansible.builtin.dnf:
+        name:
+          - nftables
+          - nginx
+          - httpd-tools
+          - chrony
+          - bind-utils
+          - tar
+          - curl
+          - wget
+          - python3
+        state: present
+
+- name: Pre-install packages on HQ-SRV
+  hosts: hq-srv
+  become: true
+  tasks:
+    - name: Install HQ-SRV packages
+      ansible.builtin.dnf:
+        name:
+          - bind
+          - bind-utils
+          - mdadm
+          - nfs4-acl-tools
+          - nfs-utils
+          - httpd
+          - php
+          - php-mysqlnd
+          - mariadb-server
+          - mariadb
+          - chrony
+          - tar
+          - curl
+          - wget
+          - rsyslog
+          - fail2ban
+          - cups
+          - cups-pdf
+          - python3
+        state: present
+
+- name: Pre-install packages on HQ-CLI
+  hosts: hq-cli
+  become: true
+  tasks:
+    - name: Install HQ-CLI packages
+      ansible.builtin.dnf:
+        name:
+          - nfs-utils
+          - samba-client
+          - chrony
+          - tar
+          - curl
+          - wget
+          - python3
+        state: present
+
+- name: Pre-install packages on BR-SRV
+  hosts: br-srv

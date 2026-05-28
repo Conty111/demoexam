@@ -1,29 +1,40 @@
 ---
 # ══════════════════════════════════════════════
-#  HQ-SRV role — full setup from denis.md
-#  DNS (BIND), RAID0, NFS server, Docker web app
+#  HQ-SRV role — HQ server (RedOS)
+#  Pre-install packages, DNS (BIND), RAID0, NFS server,
+#  Apache + PHP + MariaDB web app (Task 6 Module 2)
 # ══════════════════════════════════════════════
 
-# ══════════ DNS / BIND ══════════
-
-- name: Install BIND DNS server
+# ── Pre-install required packages ──
+- name: Install required packages on HQ-SRV
   ansible.builtin.dnf:
-    name: bind
+    name:
+      - bind
+      - bind-utils
+      - mdadm
+      - nfs4-acl-tools
+      - nfs-utils
+      - httpd
+      - php
+      - php-mysqlnd
+      - mariadb-server
+      - mariadb
+      - chrony
+      - tar
+      - curl
+      - wget
+      - rsyslog
+      - fail2ban
+      - cups
+      - cups-pdf
     state: present
+
+# ══════════ DNS / BIND ══════════
 
 - name: Write named.conf
   ansible.builtin.copy:
     dest: /etc/named.conf
     content: |
-      //
-      // named.conf
-      //
-      // Provided by Red Hat bind package to configure the ISC BIND named(8) DNS
-      // server as a caching only nameserver (as a localhost DNS resolver only).
-      //
-      // See /usr/share/doc/bind*/sample/ for example named configuration files.
-      //
-
       options {
       	listen-on port 53 { any; };
       	listen-on-v6 port 53 { none; };
@@ -35,16 +46,6 @@
       	recursing-file	"/var/named/data/named.recursing";
       	allow-query     { any; };
 
-      	/*
-      	 - If you are building an AUTHORITATIVE DNS server, do NOT enable recursion.
-      	 - If you are building a RECURSIVE (caching) DNS server, you need to enable
-      	   recursion.
-      	 - If your recursive DNS server has a public IP address, you MUST enable access
-      	   control to limit queries to your legitimate users. Failing to do so will
-      	   cause your server to become part of large scale DNS amplification
-      	   attacks. Implementing BCP38 within your network would greatly
-      	   reduce such attack surface
-      	*/
       	recursion yes;
 
       	dnssec-validation yes;
@@ -58,7 +59,6 @@
       	pid-file "/run/named/named.pid";
       	session-keyfile "/run/named/session.key";
 
-      	/* https://fedoraproject.org/wiki/Changes/CryptoPolicy */
       	include "/etc/crypto-policies/back-ends/bind.config";
       };
 
@@ -75,11 +75,23 @@
       };
 
       zone "{{ dns_zone }}" {
-
       	type master;
-
       	file "master/{{ dns_zone }}";
+      };
 
+      zone "100.168.192.in-addr.arpa" {
+      	type master;
+      	file "master/100.168.192.in-addr.arpa";
+      };
+
+      zone "200.168.192.in-addr.arpa" {
+      	type master;
+      	file "master/200.168.192.in-addr.arpa";
+      };
+
+      zone "30.168.192.in-addr.arpa" {
+      	type master;
+      	file "master/30.168.192.in-addr.arpa";
       };
 
       include "/etc/named.rfc1912.zones";
@@ -92,35 +104,94 @@
   ansible.builtin.shell: mkdir -p /var/named/master
   changed_when: true
 
-- name: Write DNS zone file
+- name: Write forward DNS zone file
   ansible.builtin.copy:
     dest: "/var/named/master/{{ dns_zone }}"
     content: |
-      $TTL 604800       ;
-
+      $TTL 604800
       {{ dns_zone }}.    IN      SOA     ns01.{{ dns_zone }}. root.{{ dns_zone }}. (
-
-                      1 ; Serial
-
+                      2026052801 ; Serial
                       600 ; Refresh
-
                       3600 ; Retry
-
                       1w ; Expire
-
                       360 ; Minimum TTL
-
                       )
 
-              IN      NS ns01.{{ dns_zone }}.
+              IN      NS      ns01.{{ dns_zone }}.
 
-      ns01    IN      A {{ hq_srv_ip }}
-      {{ dns_zone }}.  IN      A       {{ hq_srv_ip }}
-      hq-srv    IN      A {{ hq_srv_ip }}
-      isp     IN      A {{ isp_to_hq }}
-      docker          IN      CNAME   isp.{{ dns_zone }}.
+      ns01            IN      A       {{ hq_srv_ip }}
+      hq-srv          IN      A       {{ hq_srv_ip }}
+      hq-rtr          IN      A       {{ hq_srv_gw }}
+      hq-cli          IN      A       192.168.200.2
+      br-srv          IN      A       {{ br_srv_ip }}
+      br-rtr          IN      A       {{ br_srv_gw }}
+      isp             IN      A       {{ isp_to_hq }}
       web             IN      CNAME   isp.{{ dns_zone }}.
-      nextcloud       IN      CNAME   isp.{{ dns_zone }}.
+      docker          IN      CNAME   isp.{{ dns_zone }}.
+      mon             IN      A       {{ hq_srv_ip }}
+    owner: root
+    group: named
+    mode: "0640"
+
+- name: Write reverse DNS zone for HQ-SRV network (192.168.100.x)
+  ansible.builtin.copy:
+    dest: "/var/named/master/100.168.192.in-addr.arpa"
+    content: |
+      $TTL 604800
+      100.168.192.in-addr.arpa.  IN  SOA  ns01.{{ dns_zone }}. root.{{ dns_zone }}. (
+                      2026052801 ; Serial
+                      600 ; Refresh
+                      3600 ; Retry
+                      1w ; Expire
+                      360 ; Minimum TTL
+                      )
+
+              IN      NS      ns01.{{ dns_zone }}.
+
+      2       IN      PTR     hq-srv.{{ dns_zone }}.
+      1       IN      PTR     hq-rtr.{{ dns_zone }}.
+    owner: root
+    group: named
+    mode: "0640"
+
+- name: Write reverse DNS zone for HQ-CLI network (192.168.200.x)
+  ansible.builtin.copy:
+    dest: "/var/named/master/200.168.192.in-addr.arpa"
+    content: |
+      $TTL 604800
+      200.168.192.in-addr.arpa.  IN  SOA  ns01.{{ dns_zone }}. root.{{ dns_zone }}. (
+                      2026052801 ; Serial
+                      600 ; Refresh
+                      3600 ; Retry
+                      1w ; Expire
+                      360 ; Minimum TTL
+                      )
+
+              IN      NS      ns01.{{ dns_zone }}.
+
+      2       IN      PTR     hq-cli.{{ dns_zone }}.
+      1       IN      PTR     hq-rtr.{{ dns_zone }}.
+    owner: root
+    group: named
+    mode: "0640"
+
+- name: Write reverse DNS zone for BR-SRV network (192.168.30.x)
+  ansible.builtin.copy:
+    dest: "/var/named/master/30.168.192.in-addr.arpa"
+    content: |
+      $TTL 604800
+      30.168.192.in-addr.arpa.  IN  SOA  ns01.{{ dns_zone }}. root.{{ dns_zone }}. (
+                      2026052801 ; Serial
+                      600 ; Refresh
+                      3600 ; Retry
+                      1w ; Expire
+                      360 ; Minimum TTL
+                      )
+
+              IN      NS      ns01.{{ dns_zone }}.
+
+      2       IN      PTR     br-srv.{{ dns_zone }}.
+      1       IN      PTR     br-rtr.{{ dns_zone }}.
     owner: root
     group: named
     mode: "0640"
@@ -143,28 +214,37 @@
 
 # ══════════ RAID 0 ══════════
 
-- name: Install mdadm
-  ansible.builtin.dnf:
-    name: mdadm
-    state: present
-
-- name: Create disk image files for RAID
+- name: Check for real block devices for RAID
   ansible.builtin.shell: |
-    [ -f /root/disk1.img ] || dd if=/dev/zero of=/root/disk1.img bs=1M count={{ raid_disk_size_mb }}
-    [ -f /root/disk2.img ] || dd if=/dev/zero of=/root/disk2.img bs=1M count={{ raid_disk_size_mb }}
-  changed_when: true
+    # Try to find two 1GB disks (sdb, sdc or vdb, vdc)
+    DISKS=""
+    for d in /dev/sdb /dev/sdc /dev/vdb /dev/vdc; do
+      [ -b "$d" ] && DISKS="$DISKS $d"
+    done
+    echo "$DISKS"
+  register: raid_disks
+  changed_when: false
 
-- name: Setup loop devices
-  ansible.builtin.shell: |
-    losetup /dev/loop0 /root/disk1.img 2>/dev/null || true
-    losetup /dev/loop1 /root/disk2.img 2>/dev/null || true
-  changed_when: true
-
-- name: Create RAID 0 array
+- name: Create RAID 0 array from real disks
   ansible.builtin.shell: |
     if [ ! -e /dev/md0 ]; then
-      mdadm --create /dev/md0 --level=0 --raid-devices=2 /dev/loop0 /dev/loop1 --run
+      DISKS=({{ raid_disks.stdout }})
+      if [ ${#DISKS[@]} -ge 2 ]; then
+        mdadm --create /dev/md0 --level=0 --raid-devices=2 ${DISKS[0]} ${DISKS[1]} --run
+      else
+        # Fallback: create loop devices
+        [ -f /root/disk1.img ] || dd if=/dev/zero of=/root/disk1.img bs=1M count={{ raid_disk_size_mb }}
+        [ -f /root/disk2.img ] || dd if=/dev/zero of=/root/disk2.img bs=1M count={{ raid_disk_size_mb }}
+        losetup /dev/loop0 /root/disk1.img 2>/dev/null || true
+        losetup /dev/loop1 /root/disk2.img 2>/dev/null || true
+        mdadm --create /dev/md0 --level=0 --raid-devices=2 /dev/loop0 /dev/loop1 --run
+      fi
     fi
+  changed_when: true
+
+- name: Save RAID config to mdadm.conf
+  ansible.builtin.shell: |
+    mdadm --detail --scan >> /etc/mdadm.conf 2>/dev/null || true
   changed_when: true
 
 - name: Format RAID array
@@ -192,20 +272,13 @@
 
 # ══════════ NFS Server ══════════
 
-- name: Install NFS packages
-  ansible.builtin.dnf:
-    name:
-      - nfs4-acl-tools
-      - nfs-utils
-    state: present
-
 - name: Create NFS export directory
   ansible.builtin.shell: |
     mkdir -p {{ nfs_export_path }}
     chmod -R 777 {{ nfs_export_path }}
   changed_when: true
 
-- name: Write NFS exports
+- name: Write NFS exports (read/write only for HQ-CLI network)
   ansible.builtin.copy:
     dest: /etc/exports
     content: |
@@ -222,84 +295,73 @@
   ansible.builtin.shell: exportfs -arv
   changed_when: true
 
-# ══════════ Docker + Web App ══════════
+# ══════════ Apache + PHP + MariaDB Web App (Task 6 Module 2) ══════════
 
-- name: Install Docker packages
-  ansible.builtin.dnf:
-    name:
-      - docker-ce
-      - docker-ce-cli
-      - docker-compose
-    state: present
-
-- name: Enable and start Docker
-  ansible.builtin.shell: systemctl enable docker --now
+- name: Enable and start MariaDB
+  ansible.builtin.shell: systemctl enable mariadb --now
   changed_when: true
 
-- name: Write docker-compose file for web app
-  ansible.builtin.copy:
-    dest: /root/web.yaml
-    content: |
-      services:
-        testapp:
-          container_name: testapp
-          image: site:latest
-          restart: always
-          ports:
-            - "{{ webapp_port }}:8000"
-          environment:
-            DB_HOST: "{{ webapp_db_host }}"
-            DB_PORT: "{{ webapp_db_port }}"
-            DB_NAME: {{ webapp_db_name }}
-            DB_USER: {{ webapp_db_user }}
-            DB_PASS: {{ webapp_db_pass }}
-            DB_TYPE: maria
-          depends_on:
-            - db
-
-        db:
-          container_name: db
-          image: mariadb:10.11
-          restart: always
-          ports:
-            - "{{ webapp_db_port }}:3306"
-          environment:
-            DB_USER: {{ webapp_db_user }}
-            DB_PASS: {{ webapp_db_pass }}
-            DB_NAME: {{ webapp_db_name }}
-            MARIADB_ROOT_PASSWORD: {{ webapp_db_pass }}
-    owner: root
-    group: root
-    mode: "0644"
-
-- name: Start web app containers
+- name: Secure MariaDB and set root password
   ansible.builtin.shell: |
-    cd /root && docker-compose -f web.yaml up -d
+    mysql -u root -e "SELECT 1" 2>/dev/null && {
+      mysql -u root -e "ALTER USER 'root'@'localhost' IDENTIFIED BY '{{ webapp_mariadb_root_pass }}';"
+      mysql -u root -p{{ webapp_mariadb_root_pass }} -e "DELETE FROM mysql.user WHERE User='';"
+      mysql -u root -p{{ webapp_mariadb_root_pass }} -e "DELETE FROM mysql.user WHERE User='root' AND Host NOT IN ('localhost', '127.0.0.1', '::1');"
+      mysql -u root -p{{ webapp_mariadb_root_pass }} -e "DROP DATABASE IF EXISTS test;"
+      mysql -u root -p{{ webapp_mariadb_root_pass }} -e "DELETE FROM mysql.db WHERE Db='test' OR Db='test\\_%';"
+      mysql -u root -p{{ webapp_mariadb_root_pass }} -e "FLUSH PRIVILEGES;"
+    } || true
   changed_when: true
-  ignore_errors: true
+  no_log: true
 
-- name: Wait for MariaDB to be ready
+- name: Create webdb database and web user
   ansible.builtin.shell: |
-    for i in $(seq 1 30); do
-      docker exec db mysql -u root -p{{ webapp_db_pass }} -e "SELECT 1" 2>/dev/null && break
-      sleep 2
-    done
-  changed_when: false
-  ignore_errors: true
-
-- name: Initialize database
-  ansible.builtin.shell: |
-    docker exec db mysql -u root -p{{ webapp_db_pass }} -e "
+    mysql -u root -p{{ webapp_mariadb_root_pass }} -e "
       CREATE DATABASE IF NOT EXISTS {{ webapp_db_name }};
       CREATE USER IF NOT EXISTS '{{ webapp_db_user }}'@'%' IDENTIFIED BY '{{ webapp_db_pass }}';
       GRANT ALL PRIVILEGES ON {{ webapp_db_name }}.* TO '{{ webapp_db_user }}'@'%';
       FLUSH PRIVILEGES;
     "
   changed_when: true
-  ignore_errors: true
+  no_log: true
 
-- name: Restart web app containers
+- name: Restart MariaDB
+  ansible.builtin.shell: systemctl restart mariadb
+  changed_when: true
+
+- name: Import database dump if exists
   ansible.builtin.shell: |
-    cd /root && docker-compose -f web.yaml stop && docker-compose -f web.yaml up -d
+    if [ -f /home/user/web/dump.sql ]; then
+      mysql -u root -p{{ webapp_mariadb_root_pass }} {{ webapp_db_name }} < /home/user/web/dump.sql
+    fi
   changed_when: true
   ignore_errors: true
+
+- name: Copy web files if they exist
+  ansible.builtin.shell: |
+    [ -f /home/user/web/index.php ] && cp /home/user/web/index.php /var/www/html/ || true
+    [ -d /home/user/web/images ] && cp -r /home/user/web/images /var/www/html/ || true
+  changed_when: true
+
+- name: Update index.php with correct DB credentials
+  ansible.builtin.shell: |
+    if [ -f /var/www/html/index.php ]; then
+      sed -i 's/\$servername\s*=.*/\$servername = "localhost";/' /var/www/html/index.php
+      sed -i 's/\$username\s*=.*/\$username = "{{ webapp_db_user }}";/' /var/www/html/index.php
+      sed -i 's/\$password\s*=.*/\$password = "{{ webapp_db_pass }}";/' /var/www/html/index.php
+      sed -i 's/\$dbname\s*=.*/\$dbname = "{{ webapp_db_name }}";/' /var/www/html/index.php
+    fi
+  changed_when: true
+
+- name: Set ownership on web files
+  ansible.builtin.shell: |
+    chown -R apache:apache /var/www/html/
+  changed_when: true
+
+- name: Enable and start Apache
+  ansible.builtin.shell: systemctl enable httpd --now
+  changed_when: true
+
+- name: Restart Apache
+  ansible.builtin.shell: systemctl restart httpd
+  changed_when: true
