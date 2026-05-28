@@ -50,7 +50,6 @@
       - "network 10.10.10.0/30"
       - "network {{ hq_srv_net }}"
       - "network {{ hq_cli_net }}"
-      # - "network {{ hq_mgmt_net }}"
       - "network 172.16.1.0/28"
       - "enable"
       - "exit"
