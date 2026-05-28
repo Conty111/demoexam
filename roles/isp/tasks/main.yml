@@ -58,6 +58,39 @@
     sysctl -p
   changed_when: true
 
+# ── Static routes to internal networks ──
+- name: Add routes to HQ networks via HQ-RTR
+  ansible.builtin.shell: |
+    ip route replace {{ hq_srv_net }} via {{ hq_rtr_uplink }}
+    ip route replace {{ hq_cli_net }} via {{ hq_rtr_uplink }}
+    ip route replace 10.10.10.0/30 via {{ hq_rtr_uplink }}
+  changed_when: true
+
+- name: Add routes to BR networks via BR-RTR
+  ansible.builtin.shell: |
+    ip route replace {{ br_srv_net }} via {{ br_rtr_uplink }}
+  changed_when: true
+
+- name: Persist static routes (HQ via HQ-RTR)
+  ansible.builtin.copy:
+    dest: /etc/sysconfig/network-scripts/route-{{ isp_hq_iface }}
+    content: |
+      {{ hq_srv_net }} via {{ hq_rtr_uplink }}
+      {{ hq_cli_net }} via {{ hq_rtr_uplink }}
+      10.10.10.0/30 via {{ hq_rtr_uplink }}
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Persist static routes (BR via BR-RTR)
+  ansible.builtin.copy:
+    dest: /etc/sysconfig/network-scripts/route-{{ isp_br_iface }}
+    content: |
+      {{ br_srv_net }} via {{ br_rtr_uplink }}
+    owner: root
+    group: root
+    mode: "0644"
+
 # ── Chrony NTP server (stratum 5) ──
 - name: Write chrony server config
   ansible.builtin.copy:

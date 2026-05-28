@@ -6,33 +6,19 @@
 
 ```bash
 cd /root/demoexam
-bash isp.sh
+./isp.sh
 ```
 
 Скрипт установит: wget, git, python3, pip, ansible-core, paramiko, netaddr и все коллекции из requirements.yml.
 
-## 2. Установить коллекцию Eltex ESR вручную
-
-```bash
-# Вариант 1: Из Galaxy
-ansible-galaxy collection install eltex.esr --force
-
-# Вариант 2: Из архива (https://docs.eltex-co.ru/pages/viewpage.action?pageId=584030895)
-wget -O /tmp/ansible-eltex.zip "https://docs.eltex-co.ru/download/attachments/584030895/ansible.zip?version=1&api=v2"
-unzip /tmp/ansible-eltex.zip -d /tmp/eltex-collection
-ansible-galaxy collection install /tmp/eltex-collection/eltex-esr-*.tar.gz --force
-```
-
-## 3. Ручная подготовка (до Ansible)
+## 2. Ручная подготовка (до Ansible)
 
 Настроить статические IP на всех хостах (кроме HQ-CLI — он получит IP по DHCP после настройки HQ-RTR).
 
 После настройки статики — настроить SSH-доступ:
 
 ```bash
-[ -f ~/.ssh/id_rsa ] || ssh-keygen -t rsa -b 2048 -N "" -f ~/.ssh/id_rsa
-ssh-copy-id root@192.168.100.2    # HQ-SRV
-ssh-copy-id root@192.168.30.2     # BR-SRV
+./ssh.sh
 ```
 
 ## 4. Подготовить файлы из Additional.iso
