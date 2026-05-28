@@ -2,49 +2,64 @@
 # ══════════════════════════════════════════════
 #  Common role — ALL Linux hosts
 #  Hostname, timezone, SELinux, users, SSH, NTP
+#
+#  Tags:
+#    hostname, timezone, selinux, users, ssh, ntp
+#
+#  Usage:
+#    ansible-playbook site.yml --tags users
+#    ansible-playbook site.yml --skip-tags ssh,ntp
 # ══════════════════════════════════════════════
 
 # ── Hostname ──
 - name: Set hostname
+  tags: [hostname]
   ansible.builtin.shell: hostnamectl hostname {{ hostname }}
   changed_when: true
 
 # ── Timezone ──
 - name: Set timezone
+  tags: [timezone]
   ansible.builtin.shell: timedatectl set-timezone {{ timezone }}
   changed_when: true
 
 # ── SELinux → disabled ──
 - name: Disable SELinux in config
+  tags: [selinux]
   ansible.builtin.lineinfile:
     path: /etc/selinux/config
     regexp: '^SELINUX='
     line: 'SELINUX=disabled'
 
 - name: Set SELinux to permissive at runtime (until reboot)
+  tags: [selinux]
   ansible.builtin.command: setenforce 0
   changed_when: true
   failed_when: false
 
 # ── Create sshuser (on servers HQ-SRV and BR-SRV) ──
 - name: Create sshuser account
+  tags: [users]
   ansible.builtin.shell: |
     id {{ sshuser_name }} &>/dev/null || useradd {{ sshuser_name }} -u {{ sshuser_uid }}
   changed_when: true
   when: inventory_hostname in ['hq-srv', 'br-srv']
 
 - name: Set sshuser password
+  tags: [users]
   ansible.builtin.shell: echo "{{ sshuser_name }}:{{ sshuser_password }}" | chpasswd
   changed_when: true
   no_log: true
   when: inventory_hostname in ['hq-srv', 'br-srv']
 
 - name: Add sshuser to wheel group
+  tags: [users]
   ansible.builtin.shell: usermod -a -G wheel {{ sshuser_name }}
   changed_when: true
   when: inventory_hostname in ['hq-srv', 'br-srv']
 
 - name: Allow sshuser to run sudo without password
+  tags: [users]
   ansible.builtin.copy:
     dest: /etc/sudoers.d/sshuser
     content: "{{ sshuser_name }} ALL=(ALL) NOPASSWD: ALL\n"
@@ -55,23 +70,27 @@
 
 # ── Create net_admin on ISP (Linux router) ──
 - name: Create net_admin account on ISP
+  tags: [users]
   ansible.builtin.shell: |
     id {{ netadmin_name }} &>/dev/null || useradd {{ netadmin_name }}
   changed_when: true
   when: inventory_hostname == 'isp'
 
 - name: Set net_admin password on ISP
+  tags: [users]
   ansible.builtin.shell: echo "{{ netadmin_name }}:{{ netadmin_password }}" | chpasswd
   changed_when: true
   no_log: true
   when: inventory_hostname == 'isp'
 
 - name: Add net_admin to wheel group on ISP
+  tags: [users]
   ansible.builtin.shell: usermod -a -G wheel {{ netadmin_name }}
   changed_when: true
   when: inventory_hostname == 'isp'
 
 - name: Allow net_admin to run sudo without password on ISP
+  tags: [users]
   ansible.builtin.copy:
     dest: /etc/sudoers.d/net_admin
     content: "{{ netadmin_name }} ALL=(ALL) NOPASSWD: ALL\n"
@@ -82,6 +101,7 @@
 
 # ── SSH hardening (on servers HQ-SRV and BR-SRV) ──
 - name: Configure SSH port
+  tags: [ssh]
   ansible.builtin.lineinfile:
     path: /etc/ssh/sshd_config
     regexp: '^#?\s*Port\s'
@@ -89,6 +109,7 @@
   when: inventory_hostname in ['hq-srv', 'br-srv']
 
 - name: Configure SSH MaxAuthTries
+  tags: [ssh]
   ansible.builtin.lineinfile:
     path: /etc/ssh/sshd_config
     regexp: '^#?\s*MaxAuthTries\s'
@@ -96,6 +117,7 @@
   when: inventory_hostname in ['hq-srv', 'br-srv']
 
 - name: Configure SSH AllowUsers
+  tags: [ssh]
   ansible.builtin.lineinfile:
     path: /etc/ssh/sshd_config
     regexp: '^#?\s*AllowUsers\s'
@@ -103,6 +125,7 @@
   when: inventory_hostname in ['hq-srv', 'br-srv']
 
 - name: Disable root login via SSH
+  tags: [ssh]
   ansible.builtin.lineinfile:
     path: /etc/ssh/sshd_config
     regexp: '^#?\s*PermitRootLogin\s'
@@ -110,6 +133,7 @@
   when: inventory_hostname in ['hq-srv', 'br-srv']
 
 - name: Configure SSH banner path
+  tags: [ssh]
   ansible.builtin.lineinfile:
     path: /etc/ssh/sshd_config
     regexp: '^#?\s*Banner\s'
@@ -117,6 +141,7 @@
   when: inventory_hostname in ['hq-srv', 'br-srv']
 
 - name: Create SSH banner file
+  tags: [ssh]
   ansible.builtin.copy:
     dest: /root/banner
     content: "{{ ssh_banner_text }}\n"
@@ -126,18 +151,21 @@
   when: inventory_hostname in ['hq-srv', 'br-srv']
 
 - name: Restart sshd
+  tags: [ssh]
   ansible.builtin.shell: systemctl restart sshd
   changed_when: true
   when: inventory_hostname in ['hq-srv', 'br-srv']
 
 # ── Chrony NTP client (skipped on ISP — it runs its own NTP server) ──
 - name: Install chrony
+  tags: [ntp]
   ansible.builtin.dnf:
     name: chrony
     state: present
   when: not (skip_chrony_client | default(false))
 
 - name: Write chrony client config
+  tags: [ntp]
   ansible.builtin.copy:
     dest: /etc/chrony.conf
     content: |
@@ -153,11 +181,13 @@
   when: not (skip_chrony_client | default(false))
 
 - name: Restart chronyd
+  tags: [ntp]
   ansible.builtin.shell: systemctl restart chronyd
   changed_when: true
   when: not (skip_chrony_client | default(false))
 
 - name: Enable chronyd
+  tags: [ntp]
   ansible.builtin.shell: systemctl enable chronyd
   changed_when: true
   when: not (skip_chrony_client | default(false))

@@ -3,10 +3,18 @@
 #  ISP role — Linux router (RedOS)
 #  NAT, IP forwarding, Chrony NTP server,
 #  Nginx reverse proxy, htpasswd auth
+#
+#  Tags:
+#    packages, nat, forwarding, routes, ntp, nginx
+#
+#  Usage:
+#    ansible-playbook site.yml --limit isp --tags routes
+#    ansible-playbook site.yml --limit isp --skip-tags nginx
 # ══════════════════════════════════════════════
 
 # ── Pre-install required packages ──
 - name: Install required packages on ISP
+  tags: [packages]
   ansible.builtin.dnf:
     name:
       - nftables
@@ -21,12 +29,14 @@
 
 # ── nftables NAT ──
 - name: Create nftables directory
+  tags: [nat]
   ansible.builtin.file:
     path: /etc/nftables
     state: directory
     mode: "0755"
 
 - name: Write nftables NAT rules (masquerade for HQ-RTR and BR-RTR)
+  tags: [nat]
   ansible.builtin.copy:
     dest: /etc/nftables/isp.nft
     content: |
@@ -41,6 +51,7 @@
     mode: "0644"
 
 - name: Include nftables rules in main config
+  tags: [nat]
   ansible.builtin.lineinfile:
     path: /etc/sysconfig/nftables.conf
     line: 'include "/etc/nftables/isp.nft"'
@@ -48,51 +59,45 @@
     mode: "0644"
 
 - name: Enable and start nftables
+  tags: [nat]
   ansible.builtin.shell: systemctl enable --now nftables
   changed_when: true
 
 # ── IP forwarding ──
 - name: Enable IP forwarding
+  tags: [forwarding]
   ansible.builtin.shell: |
     grep -q 'net.ipv4.ip_forward=1' /etc/sysctl.conf || echo 'net.ipv4.ip_forward=1' >> /etc/sysctl.conf
     sysctl -p
   changed_when: true
 
 # ── Static routes to internal networks ──
-- name: Add routes to HQ networks via HQ-RTR
+- name: Add static routes now
+  tags: [routes]
   ansible.builtin.shell: |
     ip route replace {{ hq_srv_net }} via {{ hq_rtr_uplink }}
     ip route replace {{ hq_cli_net }} via {{ hq_rtr_uplink }}
     ip route replace 10.10.10.0/30 via {{ hq_rtr_uplink }}
-  changed_when: true
-
-- name: Add routes to BR networks via BR-RTR
-  ansible.builtin.shell: |
     ip route replace {{ br_srv_net }} via {{ br_rtr_uplink }}
   changed_when: true
 
-- name: Persist static routes (HQ via HQ-RTR)
+- name: Persist static routes via rc.local
+  tags: [routes]
   ansible.builtin.copy:
-    dest: /etc/sysconfig/network-scripts/route-{{ isp_hq_iface }}
+    dest: /etc/rc.d/rc.local
     content: |
-      {{ hq_srv_net }} via {{ hq_rtr_uplink }}
-      {{ hq_cli_net }} via {{ hq_rtr_uplink }}
-      10.10.10.0/30 via {{ hq_rtr_uplink }}
+      #!/bin/bash
+      ip route add {{ hq_srv_net }} via {{ hq_rtr_uplink }}
+      ip route add {{ hq_cli_net }} via {{ hq_rtr_uplink }}
+      ip route add 10.10.10.0/30 via {{ hq_rtr_uplink }}
+      ip route add {{ br_srv_net }} via {{ br_rtr_uplink }}
     owner: root
     group: root
-    mode: "0644"
-
-- name: Persist static routes (BR via BR-RTR)
-  ansible.builtin.copy:
-    dest: /etc/sysconfig/network-scripts/route-{{ isp_br_iface }}
-    content: |
-      {{ br_srv_net }} via {{ br_rtr_uplink }}
-    owner: root
-    group: root
-    mode: "0644"
+    mode: "0755"
 
 # ── Chrony NTP server (stratum 5) ──
 - name: Write chrony server config
+  tags: [ntp]
   ansible.builtin.copy:
     dest: /etc/chrony.conf
     content: |
@@ -110,10 +115,12 @@
     mode: "0644"
 
 - name: Restart chronyd
+  tags: [ntp]
   ansible.builtin.shell: systemctl restart chronyd
   changed_when: true
 
 - name: Enable chronyd
+  tags: [ntp]
   ansible.builtin.shell: systemctl enable chronyd
   changed_when: true
 
@@ -123,6 +130,7 @@
 # Task 9: web-based auth for web.sirius-exam.org
 
 - name: Write web.conf for nginx (HQ-SRV web app with basic auth)
+  tags: [nginx]
   ansible.builtin.copy:
     dest: /etc/nginx/conf.d/web.conf
     content: |
@@ -144,6 +152,7 @@
     mode: "0644"
 
 - name: Write docker.conf for nginx (BR-SRV testapp)
+  tags: [nginx]
   ansible.builtin.copy:
     dest: /etc/nginx/conf.d/docker.conf
     content: |
@@ -164,6 +173,7 @@
 
 # ── htpasswd for web-based auth ──
 - name: Create htpasswd file
+  tags: [nginx]
   ansible.builtin.shell: |
     echo "{{ nginx_htpasswd_pass }}" | htpasswd -i -c /etc/nginx/.htpasswd {{ nginx_htpasswd_user }}
   args:
@@ -171,13 +181,16 @@
 
 # ── Test and start nginx ──
 - name: Test nginx config
+  tags: [nginx]
   ansible.builtin.shell: nginx -t
   changed_when: false
 
 - name: Enable and start nginx
+  tags: [nginx]
   ansible.builtin.shell: systemctl enable --now nginx
   changed_when: true
 
 - name: Restart nginx
+  tags: [nginx]
   ansible.builtin.shell: systemctl restart nginx
   changed_when: true

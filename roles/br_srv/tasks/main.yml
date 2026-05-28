@@ -3,10 +3,18 @@
 #  BR-SRV role — Branch server (RedOS)
 #  Pre-install packages, Docker testapp (Task 5 Module 2),
 #  Samba (Task 1 Module 2)
+#
+#  Tags:
+#    packages, docker, samba
+#
+#  Usage:
+#    ansible-playbook site.yml --limit br-srv --tags docker
+#    ansible-playbook site.yml --limit br-srv --skip-tags samba
 # ══════════════════════════════════════════════
 
 # ── Pre-install required packages ──
 - name: Install required packages on BR-SRV
+  tags: [packages]
   ansible.builtin.dnf:
     name:
       - docker-ce
@@ -24,10 +32,12 @@
 # ══════════ Task 5 Module 2 — Docker testapp + MariaDB ══════════
 
 - name: Enable and start Docker
+  tags: [docker]
   ansible.builtin.shell: systemctl enable docker --now
   changed_when: true
 
 - name: Load Docker images if they exist
+  tags: [docker]
   ansible.builtin.shell: |
     [ -f /home/user/docker/site_latest.tar ] && docker load < /home/user/docker/site_latest.tar || true
     [ -f /home/user/docker/mariadb_latest.tar ] && docker load < /home/user/docker/mariadb_latest.tar || true
@@ -35,6 +45,7 @@
   ignore_errors: true
 
 - name: Write docker-compose file for testapp
+  tags: [docker]
   ansible.builtin.copy:
     dest: /root/web.yaml
     content: |
@@ -71,12 +82,14 @@
     mode: "0644"
 
 - name: Start testapp containers
+  tags: [docker]
   ansible.builtin.shell: |
     cd /root && docker-compose -f web.yaml up -d
   changed_when: true
   ignore_errors: true
 
 - name: Wait for MariaDB container to be ready
+  tags: [docker]
   ansible.builtin.shell: |
     for i in $(seq 1 30); do
       docker exec db mysql -u root -p{{ testapp_db_pass }} -e "SELECT 1" 2>/dev/null && break
@@ -86,6 +99,7 @@
   ignore_errors: true
 
 - name: Initialize testdb database
+  tags: [docker]
   ansible.builtin.shell: |
     docker exec db mysql -u root -p{{ testapp_db_pass }} -e "
       CREATE DATABASE IF NOT EXISTS {{ testapp_db_name }};
@@ -97,6 +111,7 @@
   ignore_errors: true
 
 - name: Restart testapp containers
+  tags: [docker]
   ansible.builtin.shell: |
     cd /root && docker-compose -f web.yaml stop && docker-compose -f web.yaml up -d
   changed_when: true
@@ -105,12 +120,14 @@
 # ══════════ Task 1 Module 2 — Samba ══════════
 
 - name: Enable and start Samba services
+  tags: [samba]
   ansible.builtin.shell: |
     systemctl enable smb --now
     systemctl enable nmb --now
   changed_when: true
 
 - name: Create Samba users (hquser1-hquser5)
+  tags: [samba]
   ansible.builtin.shell: |
     for i in 1 2 3 4 5; do
       id hquser$i &>/dev/null || useradd hquser$i
@@ -119,6 +136,7 @@
   changed_when: true
 
 - name: Create hq group and add users
+  tags: [samba]
   ansible.builtin.shell: |
     groupadd -f hq
     for i in 1 2 3 4 5; do
@@ -127,6 +145,7 @@
   changed_when: true
 
 - name: Write Samba config
+  tags: [samba]
   ansible.builtin.copy:
     dest: /etc/samba/smb.conf
     content: |
@@ -152,6 +171,7 @@
     mode: "0644"
 
 - name: Create Samba share directory
+  tags: [samba]
   ansible.builtin.shell: |
     mkdir -p /srv/samba/hq_share
     chown -R root:hq /srv/samba/hq_share
@@ -159,6 +179,7 @@
   changed_when: true
 
 - name: Restart Samba services
+  tags: [samba]
   ansible.builtin.shell: |
     systemctl restart smb
     systemctl restart nmb

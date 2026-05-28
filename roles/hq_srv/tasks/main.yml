@@ -3,10 +3,18 @@
 #  HQ-SRV role — HQ server (RedOS)
 #  Pre-install packages, DNS (BIND), RAID0, NFS server,
 #  Apache + PHP + MariaDB web app (Task 6 Module 2)
+#
+#  Tags:
+#    packages, dns, raid, nfs, webapp
+#
+#  Usage:
+#    ansible-playbook site.yml --limit hq-srv --tags dns
+#    ansible-playbook site.yml --limit hq-srv --skip-tags raid,nfs
 # ══════════════════════════════════════════════
 
 # ── Pre-install required packages ──
 - name: Install required packages on HQ-SRV
+  tags: [packages]
   ansible.builtin.dnf:
     name:
       - bind
@@ -32,6 +40,7 @@
 # ══════════ DNS / BIND ══════════
 
 - name: Write named.conf
+  tags: [dns]
   ansible.builtin.copy:
     dest: /etc/named.conf
     content: |
@@ -101,10 +110,12 @@
     mode: "0640"
 
 - name: Create master zone directory
+  tags: [dns]
   ansible.builtin.shell: mkdir -p /var/named/master
   changed_when: true
 
 - name: Write forward DNS zone file
+  tags: [dns]
   ansible.builtin.copy:
     dest: "/var/named/master/{{ dns_zone }}"
     content: |
@@ -134,6 +145,7 @@
     mode: "0640"
 
 - name: Write reverse DNS zone for HQ-SRV network (192.168.100.x)
+  tags: [dns]
   ansible.builtin.copy:
     dest: "/var/named/master/100.168.192.in-addr.arpa"
     content: |
@@ -155,6 +167,7 @@
     mode: "0640"
 
 - name: Write reverse DNS zone for HQ-CLI network (192.168.200.x)
+  tags: [dns]
   ansible.builtin.copy:
     dest: "/var/named/master/200.168.192.in-addr.arpa"
     content: |
@@ -176,6 +189,7 @@
     mode: "0640"
 
 - name: Write reverse DNS zone for BR-SRV network (192.168.30.x)
+  tags: [dns]
   ansible.builtin.copy:
     dest: "/var/named/master/30.168.192.in-addr.arpa"
     content: |
@@ -197,24 +211,29 @@
     mode: "0640"
 
 - name: Set ownership on master zone directory
+  tags: [dns]
   ansible.builtin.shell: chown -R root:named /var/named/master
   changed_when: true
 
 - name: Set permissions on zone files
+  tags: [dns]
   ansible.builtin.shell: chmod 0640 /var/named/master/*
   changed_when: true
 
 - name: Enable and start named
+  tags: [dns]
   ansible.builtin.shell: systemctl enable --now named
   changed_when: true
 
 - name: Restart named
+  tags: [dns]
   ansible.builtin.shell: systemctl restart named
   changed_when: true
 
 # ══════════ RAID 0 ══════════
 
 - name: Create RAID 0 array
+  tags: [raid]
   ansible.builtin.shell: |
     if [ ! -e /dev/md0 ]; then
       # Try to find two real 1GB disks
@@ -244,27 +263,32 @@
   changed_when: true
 
 - name: Save RAID config to mdadm.conf
+  tags: [raid]
   ansible.builtin.shell: |
     mdadm --detail --scan >> /etc/mdadm.conf 2>/dev/null || true
   changed_when: true
 
 - name: Format RAID array
+  tags: [raid]
   ansible.builtin.shell: |
     blkid /dev/md0 | grep -q ext4 || mkfs.ext4 /dev/md0
   changed_when: true
 
 - name: Create RAID mount point
+  tags: [raid]
   ansible.builtin.file:
     path: /raid
     state: directory
     mode: "0755"
 
 - name: Mount RAID array
+  tags: [raid]
   ansible.builtin.shell: |
     mountpoint -q /raid || mount /dev/md0 /raid
   changed_when: true
 
 - name: Add RAID to fstab
+  tags: [raid]
   ansible.builtin.lineinfile:
     path: /etc/fstab
     line: "/dev/md0  /raid  ext4  defaults  0  2"
@@ -274,12 +298,14 @@
 # ══════════ NFS Server ══════════
 
 - name: Create NFS export directory
+  tags: [nfs]
   ansible.builtin.shell: |
     mkdir -p {{ nfs_export_path }}
     chmod -R 777 {{ nfs_export_path }}
   changed_when: true
 
 - name: Write NFS exports (read/write only for HQ-CLI network)
+  tags: [nfs]
   ansible.builtin.copy:
     dest: /etc/exports
     content: |
@@ -289,20 +315,24 @@
     mode: "0644"
 
 - name: Enable and start NFS server
+  tags: [nfs]
   ansible.builtin.shell: systemctl enable --now nfs-server.service
   changed_when: true
 
 - name: Export NFS shares
+  tags: [nfs]
   ansible.builtin.shell: exportfs -arv
   changed_when: true
 
 # ══════════ Apache + PHP + MariaDB Web App (Task 6 Module 2) ══════════
 
 - name: Enable and start MariaDB
+  tags: [webapp]
   ansible.builtin.shell: systemctl enable mariadb --now
   changed_when: true
 
 - name: Secure MariaDB and set root password
+  tags: [webapp]
   ansible.builtin.shell: |
     mysql -u root -e "SELECT 1" 2>/dev/null && {
       mysql -u root -e "ALTER USER 'root'@'localhost' IDENTIFIED BY '{{ webapp_mariadb_root_pass }}';"
@@ -316,6 +346,7 @@
   no_log: true
 
 - name: Create webdb database and web user
+  tags: [webapp]
   ansible.builtin.shell: |
     mysql -u root -p{{ webapp_mariadb_root_pass }} -e "
       CREATE DATABASE IF NOT EXISTS {{ webapp_db_name }};
@@ -327,10 +358,12 @@
   no_log: true
 
 - name: Restart MariaDB
+  tags: [webapp]
   ansible.builtin.shell: systemctl restart mariadb
   changed_when: true
 
 - name: Import database dump if exists
+  tags: [webapp]
   ansible.builtin.shell: |
     if [ -f /home/user/web/dump.sql ]; then
       mysql -u root -p{{ webapp_mariadb_root_pass }} {{ webapp_db_name }} < /home/user/web/dump.sql
@@ -339,12 +372,14 @@
   ignore_errors: true
 
 - name: Copy web files if they exist
+  tags: [webapp]
   ansible.builtin.shell: |
     [ -f /home/user/web/index.php ] && cp /home/user/web/index.php /var/www/html/ || true
     [ -d /home/user/web/images ] && cp -r /home/user/web/images /var/www/html/ || true
   changed_when: true
 
 - name: Update index.php with correct DB credentials
+  tags: [webapp]
   ansible.builtin.shell: |
     if [ -f /var/www/html/index.php ]; then
       sed -i 's/\$servername\s*=.*/\$servername = "localhost";/' /var/www/html/index.php
@@ -355,14 +390,17 @@
   changed_when: true
 
 - name: Set ownership on web files
+  tags: [webapp]
   ansible.builtin.shell: |
     chown -R apache:apache /var/www/html/
   changed_when: true
 
 - name: Enable and start Apache
+  tags: [webapp]
   ansible.builtin.shell: systemctl enable httpd --now
   changed_when: true
 
 - name: Restart Apache
+  tags: [webapp]
   ansible.builtin.shell: systemctl restart httpd
   changed_when: true
