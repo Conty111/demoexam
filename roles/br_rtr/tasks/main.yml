@@ -6,7 +6,7 @@
 #  Network addresses come from group_vars/all.yml.
 #
 #  Tags:
-#    general, interfaces, gre, ospf, nat, dnat, routes, save
+#    general, ospf, interfaces, gre, nat, dnat, routes
 #
 #  Usage:
 #    ansible-playbook site.yml --limit br-rtr --tags interfaces
@@ -36,7 +36,26 @@
       - "ntp enable"
       - "ntp broadcast-client enable"
 
-# ── 2. Interfaces ──
+# ── 2. OSPF ──
+- name: "BR-RTR · OSPF routing"
+  tags: [ospf]
+  eltex.esr.esr_config:
+    match: none
+    save_when: applied
+    lines:
+      - "router ospf 1"
+      - "router-id 2.2.2.2"
+      - "redistribute connected"
+      - "area 0.0.0.0"
+      - "network 10.10.10.0/30"
+      - "network {{ br_srv_net }}"
+      - "network 172.16.2.0/28"
+      - "enable"
+      - "exit"
+      - "enable"
+      - "exit"
+
+# ── 3. Interfaces ──
 - name: "BR-RTR · Interface {{ iface_srv }} (BR-SRV network)"
   tags: [interfaces]
   eltex.esr.esr_config:
@@ -69,7 +88,7 @@
       - "ip ospf"
       - "exit"
 
-# ── 3. GRE tunnel ──
+# ── 4. GRE tunnel ──
 - name: "BR-RTR · GRE tunnel to HQ-RTR"
   tags: [gre]
   eltex.esr.esr_config:
@@ -87,25 +106,6 @@
       - "ip ospf authentication algorithm cleartext"
       - "ip ospf network point-to-point"
       - "ip ospf"
-      - "enable"
-      - "exit"
-
-# ── 4. OSPF ──
-- name: "BR-RTR · OSPF routing"
-  tags: [ospf]
-  eltex.esr.esr_config:
-    match: none
-    save_when: applied
-    lines:
-      - "router ospf 1"
-      - "router-id 2.2.2.2"
-      - "redistribute connected"
-      - "area 0.0.0.0"
-      - "network 10.10.10.0/30"
-      - "network {{ br_srv_net }}"
-      - "network 172.16.2.0/28"
-      - "enable"
-      - "exit"
       - "enable"
       - "exit"
 
@@ -139,7 +139,7 @@
       - "ruleset SNAT"
       - "to interface {{ iface_uplink }}"
       - "rule 1"
-      - "match source-address object-group LOCAL_NET"
+      - "match source-address object-group network LOCAL_NET"
       - "action source-nat pool TRANSLATE_ADDRESS"
       - "enable"
       - "exit"
@@ -147,33 +147,33 @@
       - "exit"
 
 # ── 6. NAT destination (port forwarding / DNAT) ──
-- name: "BR-RTR · DNAT ruleset"
-  tags: [dnat]
-  eltex.esr.esr_config:
-    match: none
-    save_when: applied
-    lines:
-      - "nat destination"
-      - "ruleset DNAT"
-      - "to interface {{ iface_uplink }}"
-      # Rule 1: port 8080 → BR-SRV:8080 (Docker testapp)
-      - "rule 1"
-      - "match destination-address {{ br_rtr_uplink }}/32"
-      - "match destination-port 8080"
-      - "match protocol tcp"
-      - "action destination-nat ip-address {{ br_srv_ip }} port 8080"
-      - "enable"
-      - "exit"
-      # Rule 2: port 2026 → BR-SRV:2026 (SSH)
-      - "rule 2"
-      - "match destination-address {{ br_rtr_uplink }}/32"
-      - "match destination-port {{ ssh_port }}"
-      - "match protocol tcp"
-      - "action destination-nat ip-address {{ br_srv_ip }} port {{ ssh_port }}"
-      - "enable"
-      - "exit"
-      - "exit"
-      - "exit"
+# - name: "BR-RTR · DNAT ruleset"
+#   tags: [dnat]
+#   eltex.esr.esr_config:
+#     match: none
+#     save_when: applied
+#     lines:
+#       - "nat destination"
+#       - "ruleset DNAT"
+#       # - "to interface {{ iface_uplink }}"
+#       # Rule 1: port 8080 → BR-SRV:8080 (Docker testapp)
+#       - "rule 1"
+#       - "match destination-address {{ br_rtr_uplink }}/32"
+#       - "match destination-port 8080"
+#       - "match protocol tcp"
+#       - "action destination-nat ip-address {{ br_srv_ip }} port 8080"
+#       - "enable"
+#       - "exit"
+#       # Rule 2: port 2026 → BR-SRV:2026 (SSH)
+#       - "rule 2"
+#       - "match destination-address {{ br_rtr_uplink }}/32"
+#       - "match destination-port {{ ssh_port }}"
+#       - "match protocol tcp"
+#       - "action destination-nat ip-address {{ br_srv_ip }} port {{ ssh_port }}"
+#       - "enable"
+#       - "exit"
+#       - "exit"
+#       - "exit"
 
 # ── 7. Static routes ──
 - name: "BR-RTR · Default route"
@@ -183,10 +183,3 @@
     save_when: applied
     lines:
       - "ip route 0.0.0.0/0 {{ isp_to_br }}"
-
-# ── 8. Save configuration ──
-- name: "BR-RTR · Save running-config"
-  tags: [save]
-  eltex.esr.esr_command:
-    commands: "copy running-config startup-config"
-  ignore_errors: true
