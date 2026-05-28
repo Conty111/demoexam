@@ -50,7 +50,7 @@
       - "network 10.10.10.0/30"
       - "network {{ hq_srv_net }}"
       - "network {{ hq_cli_net }}"
-      - "network {{ hq_mgmt_net }}"
+      # - "network {{ hq_mgmt_net }}"
       - "network 172.16.1.0/28"
       - "enable"
       - "exit"
@@ -106,21 +106,21 @@
       - "ip ospf"
       - "exit"
 
-- name: "HQ-RTR · Interface {{ iface_mgmt }} (management network)"
-  tags: [interfaces]
-  eltex.esr.esr_config:
-    match: none
-    save_when: applied
-    lines:
-      - "interface {{ iface_mgmt }}"
-      - "ip firewall disable"
-      - "ip address 192.168.99.1/{{ hq_mgmt_mask }}"
-      - "ip ospf instance 1"
-      - "ip ospf authentication key ascii-text {{ netadmin_password }}"
-      - "ip ospf authentication algorithm cleartext"
-      - "ip ospf network point-to-point"
-      - "ip ospf"
-      - "exit"
+# - name: "HQ-RTR · Interface {{ iface_mgmt }} (management network)"
+#   tags: [interfaces]
+#   eltex.esr.esr_config:
+#     match: none
+#     save_when: applied
+#     lines:
+#       - "interface {{ iface_mgmt }}"
+#       - "ip firewall disable"
+#       - "ip address 192.168.99.1/{{ hq_mgmt_mask }}"
+#       - "ip ospf instance 1"
+#       - "ip ospf authentication key ascii-text {{ netadmin_password }}"
+#       - "ip ospf authentication algorithm cleartext"
+#       - "ip ospf network point-to-point"
+#       - "ip ospf"
+#       - "exit"
 
 # ── 4. GRE tunnel ──
 - name: "HQ-RTR · GRE tunnel to BR-RTR"
