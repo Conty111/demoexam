@@ -1,0 +1,205 @@
+---
+# ══════════════════════════════════════════════════════════════
+#  01-base.yml — Базовая настройка всех устройств
+#
+#  Задание 1:      Имена устройств (FQDN)
+#  Задание 9d:     Часовой пояс
+#  Задание 3c-g:   Локальные учётные записи (sshuser, net_admin)
+#  Задание Мод2-4: Chrony NTP (сервер на ISP, клиенты)
+#
+# ══════════════════════════════════════════════════════════════
+
+# ════════════════════════════════════════
+#  Linux hosts: hostname, timezone, SELinux, users, NTP
+# ════════════════════════════════════════
+- name: "01-base · Linux hosts"
+  hosts: linux
+  become: true
+  tasks:
+
+    # ── Задание 1: Hostname (FQDN) ──
+    - name: Set hostname (FQDN)
+      tags: [hostname]
+      ansible.builtin.shell: hostnamectl hostname {{ hostname }}
+      changed_when: true
+
+    # ── Задание 9d: Timezone ──
+    - name: Set timezone
+      tags: [timezone]
+      ansible.builtin.shell: timedatectl set-timezone {{ timezone }}
+      changed_when: true
+
+    # ── SELinux → disabled ──
+    - name: Disable SELinux in config
+      tags: [selinux]
+      ansible.builtin.lineinfile:
+        path: /etc/selinux/config
+        regexp: '^SELINUX='
+        line: 'SELINUX=disabled'
+
+    - name: Set SELinux to permissive at runtime
+      tags: [selinux]
+      ansible.builtin.command: setenforce 0
+      changed_when: true
+      failed_when: false
+
+    # ── Задание 3c: sshuser on HQ-SRV and BR-SRV ──
+    - name: Create sshuser account
+      tags: [users]
+      ansible.builtin.shell: |
+        id {{ sshuser_name }} &>/dev/null || useradd {{ sshuser_name }} -u {{ sshuser_uid }}
+      changed_when: true
+      when: inventory_hostname in ['hq-srv', 'br-srv']
+
+    - name: Set sshuser password
+      tags: [users]
+      ansible.builtin.shell: echo "{{ sshuser_name }}:{{ sshuser_password }}" | chpasswd
+      changed_when: true
+      no_log: true
+      when: inventory_hostname in ['hq-srv', 'br-srv']
+
+    - name: Add sshuser to wheel group
+      tags: [users]
+      ansible.builtin.shell: usermod -a -G wheel {{ sshuser_name }}
+      changed_when: true
+      when: inventory_hostname in ['hq-srv', 'br-srv']
+
+    - name: Allow sshuser passwordless sudo
+      tags: [users]
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/sshuser
+        content: "{{ sshuser_name }} ALL=(ALL) NOPASSWD: ALL\n"
+        owner: root
+        group: root
+        mode: "0440"
+      when: inventory_hostname in ['hq-srv', 'br-srv']
+
+    # ── Задание 3d-f: net_admin on ISP ──
+    - name: Create net_admin account on ISP
+      tags: [users]
+      ansible.builtin.shell: |
+        id {{ netadmin_name }} &>/dev/null || useradd {{ netadmin_name }}
+      changed_when: true
+      when: inventory_hostname == 'isp'
+
+    - name: Set net_admin password on ISP
+      tags: [users]
+      ansible.builtin.shell: echo "{{ netadmin_name }}:{{ netadmin_password }}" | chpasswd
+      changed_when: true
+      no_log: true
+      when: inventory_hostname == 'isp'
+
+    - name: Add net_admin to wheel group on ISP
+      tags: [users]
+      ansible.builtin.shell: usermod -a -G wheel {{ netadmin_name }}
+      changed_when: true
+      when: inventory_hostname == 'isp'
+
+    - name: Allow net_admin passwordless sudo on ISP
+      tags: [users]
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/net_admin
+        content: "{{ netadmin_name }} ALL=(ALL) NOPASSWD: ALL\n"
+        owner: root
+        group: root
+        mode: "0440"
+      when: inventory_hostname == 'isp'
+
+    # ── Мод2-4: Chrony NTP — сервер на ISP ──
+    - name: Install chrony
+      tags: [ntp]
+      ansible.builtin.dnf:
+        name: chrony
+        state: present
+
+    - name: Write chrony SERVER config (ISP — stratum 5)
+      tags: [ntp]
+      ansible.builtin.copy:
+        dest: /etc/chrony.conf
+        content: |
+          server ntp1.vniiftri.ru iburst prefer
+
+          local stratum 5
+          allow 0.0.0.0/0
+
+          driftfile /var/lib/chrony/drift
+          makestep 1.0 3
+          rtcsync
+          logdir /var/log/chrony
+        owner: root
+        group: root
+        mode: "0644"
+      when: inventory_hostname == 'isp'
+
+    # ── Мод2-4: Chrony NTP — клиенты (HQ-SRV, HQ-CLI, BR-SRV) ──
+    - name: Write chrony CLIENT config
+      tags: [ntp]
+      ansible.builtin.copy:
+        dest: /etc/chrony.conf
+        content: |
+          server {{ ntp_server_ip }} iburst
+
+          driftfile /var/lib/chrony/drift
+          makestep 1.0 3
+          rtcsync
+          logdir /var/log/chrony
+        owner: root
+        group: root
+        mode: "0644"
+      when: inventory_hostname != 'isp'
+
+    - name: Enable and restart chronyd
+      tags: [ntp]
+      ansible.builtin.shell: |
+        systemctl enable chronyd
+        systemctl restart chronyd
+      changed_when: true
+
+# ════════════════════════════════════════
+#  Eltex routers: hostname + net_admin user
+# ════════════════════════════════════════
+- name: "01-base · Eltex routers"
+  hosts: eltex
+  gather_facts: false
+  tasks:
+
+    # ── Задание 1: Hostname ──
+    - name: Set hostname on Eltex
+      tags: [hostname]
+      eltex.esr.esr_config:
+        lines:
+          - "hostname {{ hostname }}"
+        match: none
+        save_when: applied
+
+    # ── Задание 3d-g: net_admin with privilege 15 ──
+    - name: Create net_admin user on Eltex
+      tags: [users]
+      ignore_errors: true
+      eltex.esr.esr_config:
+        match: none
+        save_when: applied
+        lines:
+          - "username {{ netadmin_name }}"
+          - "password {{ netadmin_password }}"
+          - "privilege 15"
+          - "exit"
+
+    # ── General settings (syslog, DNS, security, SSH) ──
+    - name: General settings
+      tags: [general]
+      ignore_errors: true
+      eltex.esr.esr_config:
+        match: none
+        save_when: applied
+        lines:
+          - "syslog max-files 3"
+          - "syslog file-size 512"
+          - "syslog file tmpsys:syslog/default"
+          - "severity info"
+          - "exit"
+          - "domain lookup enable"
+          - "security passwords default-expired"
+          - "ip ssh server"
+          - "ntp enable"
+          - "ntp broadcast-client enable"

@@ -1,0 +1,509 @@
+---
+# ══════════════════════════════════════════════════════════════
+#  05-services.yml — Сервисы (Модуль 2)
+#
+#  Мод2-1: Samba на BR-SRV
+#  Мод2-2: RAID0 на HQ-SRV
+#  Мод2-3: NFS сервер (HQ-SRV) + клиент (HQ-CLI)
+#  Мод2-5: Docker testapp на BR-SRV
+#  Мод2-6: Apache + PHP + MariaDB на HQ-SRV
+#  Мод2-8: Nginx reverse proxy на ISP
+#  Мод2-9: Web-based аутентификация на ISP
+#  Мод2-10: Yandex Browser на HQ-CLI
+#
+# ══════════════════════════════════════════════════════════════
+
+# ════════════════════════════════════════
+#  HQ-SRV: RAID0, NFS server, Apache webapp
+# ════════════════════════════════════════
+- name: "05-services · HQ-SRV"
+  hosts: hq-srv
+  become: true
+  tasks:
+
+    # ── Packages ──
+    - name: Install HQ-SRV service packages
+      tags: [packages]
+      ansible.builtin.dnf:
+        name:
+          - mdadm
+          - nfs4-acl-tools
+          - nfs-utils
+          - httpd
+          - php
+          - php-mysqlnd
+          - mariadb-server
+          - mariadb
+        state: present
+
+    # ══════════ Мод2-2: RAID 0 ══════════
+
+    - name: Create RAID 0 array
+      tags: [raid]
+      ansible.builtin.shell: |
+        if [ ! -e /dev/md0 ]; then
+          DISK1=""
+          DISK2=""
+          for d in /dev/sdb /dev/sdc /dev/vdb /dev/vdc; do
+            if [ -b "$d" ]; then
+              if [ -z "$DISK1" ]; then
+                DISK1="$d"
+              elif [ -z "$DISK2" ]; then
+                DISK2="$d"
+              fi
+            fi
+          done
+
+          if [ -n "$DISK1" ] && [ -n "$DISK2" ]; then
+            mdadm --create /dev/md0 --level=0 --raid-devices=2 "$DISK1" "$DISK2" --run
+          else
+            [ -f /root/disk1.img ] || dd if=/dev/zero of=/root/disk1.img bs=1M count={{ raid_disk_size_mb }}
+            [ -f /root/disk2.img ] || dd if=/dev/zero of=/root/disk2.img bs=1M count={{ raid_disk_size_mb }}
+            losetup /dev/loop0 /root/disk1.img 2>/dev/null || true
+            losetup /dev/loop1 /root/disk2.img 2>/dev/null || true
+            mdadm --create /dev/md0 --level=0 --raid-devices=2 /dev/loop0 /dev/loop1 --run
+          fi
+        fi
+      changed_when: true
+
+    - name: Save RAID config to mdadm.conf
+      tags: [raid]
+      ansible.builtin.shell: |
+        mdadm --detail --scan >> /etc/mdadm.conf 2>/dev/null || true
+      changed_when: true
+
+    - name: Format RAID array
+      tags: [raid]
+      ansible.builtin.shell: |
+        blkid /dev/md0 | grep -q ext4 || mkfs.ext4 /dev/md0
+      changed_when: true
+
+    - name: Create RAID mount point
+      tags: [raid]
+      ansible.builtin.file:
+        path: /raid
+        state: directory
+        mode: "0755"
+
+    - name: Mount RAID array
+      tags: [raid]
+      ansible.builtin.shell: |
+        mountpoint -q /raid || mount /dev/md0 /raid
+      changed_when: true
+
+    - name: Add RAID to fstab
+      tags: [raid]
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        line: "/dev/md0  /raid  ext4  defaults  0  2"
+        regexp: '/dev/md0'
+        create: false
+
+    # ══════════ Мод2-3: NFS Server ══════════
+
+    - name: Create NFS export directory
+      tags: [nfs]
+      ansible.builtin.shell: |
+        mkdir -p {{ nfs_export_path }}
+        chmod -R 777 {{ nfs_export_path }}
+      changed_when: true
+
+    - name: Write NFS exports (rw only for HQ-CLI network)
+      tags: [nfs]
+      ansible.builtin.copy:
+        dest: /etc/exports
+        content: |
+          {{ nfs_export_path }}       {{ nfs_allowed_net }}(rw,no_root_squash)
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Enable and start NFS server
+      tags: [nfs]
+      ansible.builtin.shell: |
+        systemctl enable nfs-server.service
+        systemctl restart nfs-server.service
+        exportfs -arv
+      changed_when: true
+
+    # ══════════ Мод2-6: Apache + PHP + MariaDB Web App ══════════
+
+    - name: Enable and start MariaDB
+      tags: [webapp]
+      ansible.builtin.shell: systemctl enable mariadb --now
+      changed_when: true
+
+    - name: Secure MariaDB and set root password
+      tags: [webapp]
+      ansible.builtin.shell: |
+        mysql -u root -e "SELECT 1" 2>/dev/null && {
+          mysql -u root -e "ALTER USER 'root'@'localhost' IDENTIFIED BY '{{ webapp_mariadb_root_pass }}';"
+          mysql -u root -p{{ webapp_mariadb_root_pass }} -e "DELETE FROM mysql.user WHERE User='';"
+          mysql -u root -p{{ webapp_mariadb_root_pass }} -e "DELETE FROM mysql.user WHERE User='root' AND Host NOT IN ('localhost', '127.0.0.1', '::1');"
+          mysql -u root -p{{ webapp_mariadb_root_pass }} -e "DROP DATABASE IF EXISTS test;"
+          mysql -u root -p{{ webapp_mariadb_root_pass }} -e "DELETE FROM mysql.db WHERE Db='test' OR Db='test\\_%';"
+          mysql -u root -p{{ webapp_mariadb_root_pass }} -e "FLUSH PRIVILEGES;"
+        } || true
+      changed_when: true
+      no_log: true
+
+    - name: Create webdb database and web user
+      tags: [webapp]
+      ansible.builtin.shell: |
+        mysql -u root -p{{ webapp_mariadb_root_pass }} -e "
+          CREATE DATABASE IF NOT EXISTS {{ webapp_db_name }};
+          CREATE USER IF NOT EXISTS '{{ webapp_db_user }}'@'%' IDENTIFIED BY '{{ webapp_db_pass }}';
+          GRANT ALL PRIVILEGES ON {{ webapp_db_name }}.* TO '{{ webapp_db_user }}'@'%';
+          FLUSH PRIVILEGES;
+        "
+      changed_when: true
+      no_log: true
+
+    - name: Import database dump if exists
+      tags: [webapp]
+      ansible.builtin.shell: |
+        if [ -f /home/user/web/dump.sql ]; then
+          mysql -u root -p{{ webapp_mariadb_root_pass }} {{ webapp_db_name }} < /home/user/web/dump.sql
+        fi
+      changed_when: true
+      ignore_errors: true
+
+    - name: Copy web files if they exist
+      tags: [webapp]
+      ansible.builtin.shell: |
+        [ -f /home/user/web/index.php ] && cp /home/user/web/index.php /var/www/html/ || true
+        [ -d /home/user/web/images ] && cp -r /home/user/web/images /var/www/html/ || true
+      changed_when: true
+
+    - name: Update index.php with correct DB credentials
+      tags: [webapp]
+      ansible.builtin.shell: |
+        if [ -f /var/www/html/index.php ]; then
+          sed -i 's/\$servername\s*=.*/\$servername = "localhost";/' /var/www/html/index.php
+          sed -i 's/\$username\s*=.*/\$username = "{{ webapp_db_user }}";/' /var/www/html/index.php
+          sed -i 's/\$password\s*=.*/\$password = "{{ webapp_db_pass }}";/' /var/www/html/index.php
+          sed -i 's/\$dbname\s*=.*/\$dbname = "{{ webapp_db_name }}";/' /var/www/html/index.php
+        fi
+      changed_when: true
+
+    - name: Set ownership on web files
+      tags: [webapp]
+      ansible.builtin.shell: chown -R apache:apache /var/www/html/
+      changed_when: true
+
+    - name: Enable and restart Apache + MariaDB
+      tags: [webapp]
+      ansible.builtin.shell: |
+        systemctl enable httpd
+        systemctl restart httpd
+        systemctl restart mariadb
+      changed_when: true
+
+# ════════════════════════════════════════
+#  HQ-CLI: NFS client, Yandex Browser
+# ════════════════════════════════════════
+- name: "05-services · HQ-CLI"
+  hosts: hq-cli
+  become: true
+  tasks:
+
+    # ── Packages ──
+    - name: Install HQ-CLI packages
+      tags: [packages]
+      ansible.builtin.dnf:
+        name:
+          - nfs-utils
+          - samba-client
+        state: present
+
+    # ══════════ Мод2-3: NFS Client ══════════
+
+    - name: Create NFS mount point
+      tags: [nfs]
+      ansible.builtin.shell: |
+        mkdir -p {{ nfs_client_mount }}
+        chmod -R 777 {{ nfs_client_mount }}
+      changed_when: true
+
+    - name: Add NFS mount to fstab (automount)
+      tags: [nfs]
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        line: "{{ hq_srv_ip }}:{{ nfs_export_path }}        {{ nfs_client_mount }}    nfs     auto    0 0"
+        regexp: "{{ nfs_client_mount }}"
+
+    - name: Mount all filesystems
+      tags: [nfs]
+      ansible.builtin.shell: mount -av
+      changed_when: true
+      ignore_errors: true
+
+    - name: Verify NFS mount
+      tags: [nfs]
+      ansible.builtin.shell: df -h | grep nfs
+      changed_when: false
+      ignore_errors: true
+
+    # ══════════ Мод2-10: Yandex Browser ══════════
+
+    - name: Install Yandex Browser
+      tags: [browser]
+      ansible.builtin.shell: |
+        dnf install -y yandex-browser-stable 2>/dev/null || {
+          echo "Yandex Browser not found in repos, manual install may be needed"
+        }
+      changed_when: true
+      ignore_errors: true
+
+# ════════════════════════════════════════
+#  BR-SRV: Docker testapp, Samba
+# ════════════════════════════════════════
+- name: "05-services · BR-SRV"
+  hosts: br-srv
+  become: true
+  tasks:
+
+    # ── Packages ──
+    - name: Install BR-SRV service packages
+      tags: [packages]
+      ansible.builtin.dnf:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - docker-compose
+          - samba
+          - samba-client
+        state: present
+
+    # ══════════ Мод2-5: Docker testapp + MariaDB ══════════
+
+    - name: Enable and start Docker
+      tags: [docker]
+      ansible.builtin.shell: systemctl enable docker --now
+      changed_when: true
+
+    - name: Load Docker images if they exist
+      tags: [docker]
+      ansible.builtin.shell: |
+        [ -f /home/user/docker/site_latest.tar ] && docker load < /home/user/docker/site_latest.tar || true
+        [ -f /home/user/docker/mariadb_latest.tar ] && docker load < /home/user/docker/mariadb_latest.tar || true
+      changed_when: true
+      ignore_errors: true
+
+    - name: Write docker-compose file for testapp
+      tags: [docker]
+      ansible.builtin.copy:
+        dest: /root/web.yaml
+        content: |
+          services:
+            testapp:
+              container_name: testapp
+              image: site:latest
+              restart: always
+              ports:
+                - "{{ testapp_port }}:8000"
+              environment:
+                DB_HOST: "{{ br_srv_ip }}"
+                DB_PORT: "3306"
+                DB_NAME: {{ testapp_db_name }}
+                DB_USER: {{ testapp_db_user }}
+                DB_PASS: {{ testapp_db_pass }}
+                DB_TYPE: maria
+              depends_on:
+                - db
+
+            db:
+              container_name: db
+              image: mariadb:10.11
+              restart: always
+              ports:
+                - "3306:3306"
+              environment:
+                DB_USER: {{ testapp_db_user }}
+                DB_PASS: {{ testapp_db_pass }}
+                DB_NAME: {{ testapp_db_name }}
+                MARIADB_ROOT_PASSWORD: {{ testapp_db_pass }}
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Start testapp containers
+      tags: [docker]
+      ansible.builtin.shell: |
+        cd /root && docker-compose -f web.yaml up -d
+      changed_when: true
+      ignore_errors: true
+
+    - name: Wait for MariaDB container to be ready
+      tags: [docker]
+      ansible.builtin.shell: |
+        for i in $(seq 1 30); do
+          docker exec db mysql -u root -p{{ testapp_db_pass }} -e "SELECT 1" 2>/dev/null && break
+          sleep 2
+        done
+      changed_when: false
+      ignore_errors: true
+
+    - name: Initialize testdb database
+      tags: [docker]
+      ansible.builtin.shell: |
+        docker exec db mysql -u root -p{{ testapp_db_pass }} -e "
+          CREATE DATABASE IF NOT EXISTS {{ testapp_db_name }};
+          CREATE USER IF NOT EXISTS '{{ testapp_db_user }}'@'%' IDENTIFIED BY '{{ testapp_db_pass }}';
+          GRANT ALL PRIVILEGES ON {{ testapp_db_name }}.* TO '{{ testapp_db_user }}'@'%';
+          FLUSH PRIVILEGES;
+        "
+      changed_when: true
+      ignore_errors: true
+
+    - name: Restart testapp containers
+      tags: [docker]
+      ansible.builtin.shell: |
+        cd /root && docker-compose -f web.yaml stop && docker-compose -f web.yaml up -d
+      changed_when: true
+      ignore_errors: true
+
+    # ══════════ Мод2-1: Samba ══════════
+
+    - name: Enable and start Samba services
+      tags: [samba]
+      ansible.builtin.shell: |
+        systemctl enable smb --now
+        systemctl enable nmb --now
+      changed_when: true
+
+    - name: Create Samba users (hquser1-hquser5)
+      tags: [samba]
+      ansible.builtin.shell: |
+        for i in 1 2 3 4 5; do
+          id hquser$i &>/dev/null || useradd hquser$i
+          echo -e "P@ssw0rd\nP@ssw0rd" | smbpasswd -a -s hquser$i
+        done
+      changed_when: true
+
+    - name: Create hq group and add users
+      tags: [samba]
+      ansible.builtin.shell: |
+        groupadd -f hq
+        for i in 1 2 3 4 5; do
+          usermod -a -G hq hquser$i
+        done
+      changed_when: true
+
+    - name: Write Samba config
+      tags: [samba]
+      ansible.builtin.copy:
+        dest: /etc/samba/smb.conf
+        content: |
+          [global]
+            workgroup = SIRIUSEXAM
+            server string = BR-SRV Samba Server
+            netbios name = BR-SRV
+            security = user
+            map to guest = Bad User
+            dns proxy = no
+            realm = {{ samba_domain | upper }}
+
+          [hq_share]
+            path = /srv/samba/hq_share
+            browsable = yes
+            writable = yes
+            valid users = @hq
+            create mask = 0660
+            directory mask = 0770
+            force group = hq
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Create Samba share directory
+      tags: [samba]
+      ansible.builtin.shell: |
+        mkdir -p /srv/samba/hq_share
+        chown -R root:hq /srv/samba/hq_share
+        chmod -R 0770 /srv/samba/hq_share
+      changed_when: true
+
+    - name: Restart Samba services
+      tags: [samba]
+      ansible.builtin.shell: |
+        systemctl restart smb
+        systemctl restart nmb
+      changed_when: true
+
+# ════════════════════════════════════════
+#  ISP: Nginx reverse proxy + htpasswd auth
+# ════════════════════════════════════════
+- name: "05-services · ISP Nginx proxy"
+  hosts: isp
+  become: true
+  tags: [nginx]
+  tasks:
+
+    # ── Packages ──
+    - name: Install nginx and httpd-tools
+      tags: [packages]
+      ansible.builtin.dnf:
+        name:
+          - nginx
+          - httpd-tools
+        state: present
+
+    # ── Мод2-8: Nginx reverse proxy ──
+    - name: Write web.conf for nginx (HQ-SRV web app with basic auth)
+      ansible.builtin.copy:
+        dest: /etc/nginx/conf.d/web.conf
+        content: |
+          server {
+              listen 80;
+              server_name web.{{ dns_zone }};
+
+              location / {
+                  proxy_pass http://{{ hq_rtr_uplink }}:{{ webapp_port }};
+                  proxy_set_header Host $host;
+                  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                  proxy_set_header X-Real-IP $remote_addr;
+                  auth_basic "Restricted area";
+                  auth_basic_user_file /etc/nginx/.htpasswd;
+              }
+          }
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Write docker.conf for nginx (BR-SRV testapp)
+      ansible.builtin.copy:
+        dest: /etc/nginx/conf.d/docker.conf
+        content: |
+          server {
+              listen 80;
+              server_name docker.{{ dns_zone }};
+
+              location / {
+                  proxy_pass http://{{ br_rtr_uplink }}:{{ testapp_port }};
+                  proxy_set_header Host $host;
+                  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                  proxy_set_header X-Real-IP $remote_addr;
+              }
+          }
+        owner: root
+        group: root
+        mode: "0644"
+
+    # ── Мод2-9: htpasswd for web-based auth ──
+    - name: Create htpasswd file
+      ansible.builtin.shell: |
+        echo "{{ nginx_htpasswd_pass }}" | htpasswd -i -c /etc/nginx/.htpasswd {{ nginx_htpasswd_user }}
+      args:
+        creates: /etc/nginx/.htpasswd
+
+    # ── Start nginx ──
+    - name: Test nginx config
+      ansible.builtin.shell: nginx -t
+      changed_when: false
+
+    - name: Enable and restart nginx
+      ansible.builtin.shell: |
+        systemctl enable nginx
+        systemctl restart nginx
+      changed_when: true

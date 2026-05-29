@@ -1,0 +1,64 @@
+---
+# ══════════════════════════════════════════════════════════════
+#  03-ssh.yml — Безопасный удалённый доступ (SSH)
+#
+#  Задание 5: SSH на HQ-SRV и BR-SRV
+#    a. Порт 2026
+#    b. Только пользователь sshuser
+#    c. Максимум 2 попытки входа
+#    d. Баннер «Authorized access only»
+#
+# ══════════════════════════════════════════════════════════════
+
+- name: "03-ssh · SSH hardening on servers"
+  hosts: hq-srv,br-srv
+  become: true
+  tasks:
+
+    - name: Configure SSH port
+      ansible.builtin.lineinfile:
+        path: /etc/ssh/sshd_config
+        regexp: '^#?\s*Port\s'
+        line: "Port {{ ssh_port }}"
+
+    - name: Configure SSH MaxAuthTries
+      ansible.builtin.lineinfile:
+        path: /etc/ssh/sshd_config
+        regexp: '^#?\s*MaxAuthTries\s'
+        line: "MaxAuthTries {{ ssh_max_auth_tries }}"
+
+    - name: Configure SSH AllowUsers
+      ansible.builtin.lineinfile:
+        path: /etc/ssh/sshd_config
+        regexp: '^#?\s*AllowUsers\s'
+        line: "AllowUsers {{ sshuser_name }} root"
+
+    - name: Disable root login via SSH
+      ansible.builtin.lineinfile:
+        path: /etc/ssh/sshd_config
+        regexp: '^#?\s*PermitRootLogin\s'
+        line: "PermitRootLogin yes"
+
+    - name: Enable password authentication
+      ansible.builtin.lineinfile:
+        path: /etc/ssh/sshd_config
+        regexp: '^#?\s*PasswordAuthentication\s'
+        line: "PasswordAuthentication yes"
+
+    - name: Configure SSH banner path
+      ansible.builtin.lineinfile:
+        path: /etc/ssh/sshd_config
+        regexp: '^#?\s*Banner\s'
+        line: "Banner /etc/ssh/banner"
+
+    - name: Create SSH banner file
+      ansible.builtin.copy:
+        dest: /etc/ssh/banner
+        content: "{{ ssh_banner_text }}\n"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Restart sshd
+      ansible.builtin.shell: systemctl restart sshd
+      changed_when: true

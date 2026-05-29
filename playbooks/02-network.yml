@@ -1,0 +1,416 @@
+---
+# ══════════════════════════════════════════════════════════════
+#  02-network.yml — Сетевая настройка всех маршрутизаторов
+#
+#  Задание 2:  IPv4 адресация на всех устройствах
+#  Задание 3a-b: ISP — адресация интерфейсов, NAT
+#  Задание 4:  Маршрутизация трафика на HQ-RTR
+#  Задание 6:  GRE туннель между HQ-RTR и BR-RTR
+#  Задание 7:  OSPF динамическая маршрутизация
+#  Задание 8:  NAT + DHCP на маршрутизаторах
+#
+# ══════════════════════════════════════════════════════════════
+
+# ════════════════════════════════════════
+#  ISP — Linux router (RedOS)
+# ════════════════════════════════════════
+- name: "02-network · ISP router"
+  hosts: isp
+  become: true
+  tags: [isp]
+  tasks:
+
+    # ── Packages ──
+    - name: Install network packages on ISP
+      tags: [packages]
+      ansible.builtin.dnf:
+        name:
+          - nftables
+          - bind-utils
+          - tar
+          - curl
+          - wget
+        state: present
+
+    # ── IP forwarding (Задание 3a) ──
+    - name: Enable IP forwarding
+      tags: [forwarding]
+      ansible.builtin.shell: |
+        grep -q 'net.ipv4.ip_forward=1' /etc/sysctl.conf || echo 'net.ipv4.ip_forward=1' >> /etc/sysctl.conf
+        sysctl -p
+      changed_when: true
+
+    # ── nftables NAT (Задание 3b) ──
+    - name: Create nftables directory
+      tags: [nat]
+      ansible.builtin.file:
+        path: /etc/nftables
+        state: directory
+        mode: "0755"
+
+    - name: Write nftables NAT rules (masquerade for HQ-RTR and BR-RTR)
+      tags: [nat]
+      ansible.builtin.copy:
+        dest: /etc/nftables/isp.nft
+        content: |
+          table inet nat {
+                  chain POSTROUTING {
+                  type nat hook postrouting priority srcnat;
+                  oifname "{{ isp_wan_iface }}" masquerade
+                  }
+          }
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Include nftables rules in main config
+      tags: [nat]
+      ansible.builtin.lineinfile:
+        path: /etc/sysconfig/nftables.conf
+        line: 'include "/etc/nftables/isp.nft"'
+        create: true
+        mode: "0644"
+
+    - name: Enable and start nftables
+      tags: [nat]
+      ansible.builtin.shell: systemctl enable --now nftables
+      changed_when: true
+
+    # ── Static routes to internal networks ──
+    - name: Add static routes now
+      tags: [routes]
+      ansible.builtin.shell: |
+        ip route replace {{ hq_srv_net }} via {{ hq_rtr_uplink }}
+        ip route replace {{ hq_cli_net }} via {{ hq_rtr_uplink }}
+        ip route replace 10.10.10.0/30 via {{ hq_rtr_uplink }}
+        ip route replace {{ br_srv_net }} via {{ br_rtr_uplink }}
+      changed_when: true
+
+    - name: Persist static routes via rc.local
+      tags: [routes]
+      ansible.builtin.copy:
+        dest: /etc/rc.d/rc.local
+        content: |
+          #!/bin/bash
+          ip route add {{ hq_srv_net }} via {{ hq_rtr_uplink }}
+          ip route add {{ hq_cli_net }} via {{ hq_rtr_uplink }}
+          ip route add 10.10.10.0/30 via {{ hq_rtr_uplink }}
+          ip route add {{ br_srv_net }} via {{ br_rtr_uplink }}
+        owner: root
+        group: root
+        mode: "0755"
+
+# ════════════════════════════════════════
+#  HQ-RTR — Eltex ESR
+# ════════════════════════════════════════
+- name: "02-network · HQ-RTR"
+  hosts: hq-rtr
+  gather_facts: false
+  tags: [eltex, hq-rtr]
+  tasks:
+
+    # ── Interfaces (Задание 2) ──
+    - name: "HQ-RTR · Interface {{ iface_uplink }} (uplink to ISP)"
+      tags: [interfaces]
+      ignore_errors: true
+      eltex.esr.esr_config:
+        match: none
+        save_when: applied
+        lines:
+          - "interface {{ iface_uplink }}"
+          - "ip firewall disable"
+          - "ip address {{ hq_rtr_uplink }}/28"
+          - "ip ospf instance 1"
+          - "ip ospf authentication key ascii-text {{ netadmin_password }}"
+          - "ip ospf authentication algorithm cleartext"
+          - "ip ospf network point-to-point"
+          - "ip ospf"
+          - "enable"
+          - "exit"
+
+    - name: "HQ-RTR · Interface {{ iface_srv }} (HQ-SRV network)"
+      tags: [interfaces]
+      ignore_errors: true
+      eltex.esr.esr_config:
+        match: none
+        save_when: applied
+        lines:
+          - "interface {{ iface_srv }}"
+          - "ip firewall disable"
+          - "ip address {{ hq_srv_gw }}/{{ hq_srv_mask }}"
+          - "ip ospf instance 1"
+          - "ip ospf authentication key ascii-text {{ netadmin_password }}"
+          - "ip ospf authentication algorithm cleartext"
+          - "ip ospf network point-to-point"
+          - "ip ospf"
+          - "enable"
+          - "exit"
+
+    - name: "HQ-RTR · Interface {{ iface_cli }} (HQ-CLI network)"
+      tags: [interfaces]
+      ignore_errors: true
+      eltex.esr.esr_config:
+        match: none
+        save_when: applied
+        lines:
+          - "interface {{ iface_cli }}"
+          - "ip firewall disable"
+          - "ip address {{ hq_cli_gw }}/{{ hq_cli_mask }}"
+          - "ip ospf instance 1"
+          - "ip ospf authentication key ascii-text {{ netadmin_password }}"
+          - "ip ospf authentication algorithm cleartext"
+          - "ip ospf network point-to-point"
+          - "ip ospf"
+          - "enable"
+          - "exit"
+
+    # ── GRE tunnel (Задание 6) ──
+    - name: "HQ-RTR · GRE tunnel to BR-RTR"
+      tags: [gre]
+      ignore_errors: true
+      eltex.esr.esr_config:
+        match: none
+        save_when: applied
+        lines:
+          - "tunnel gre 1"
+          - "ttl 64"
+          - "ip firewall disable"
+          - "local address {{ hq_rtr_uplink }}"
+          - "remote address {{ br_rtr_uplink }}"
+          - "ip address {{ gre_hq_ip }}"
+          - "ip ospf instance 1"
+          - "ip ospf authentication key ascii-text {{ netadmin_password }}"
+          - "ip ospf authentication algorithm cleartext"
+          - "ip ospf network point-to-point"
+          - "ip ospf"
+          - "enable"
+          - "exit"
+
+    # ── OSPF (Задание 7) ──
+    - name: "HQ-RTR · OSPF routing"
+      tags: [ospf]
+      ignore_errors: true
+      eltex.esr.esr_config:
+        match: none
+        save_when: applied
+        lines:
+          - "router ospf 1"
+          - "router-id 1.1.1.1"
+          - "redistribute connected"
+          - "area 0.0.0.0"
+          - "network 10.10.10.0/30"
+          - "network {{ hq_srv_net }}"
+          - "network {{ hq_cli_net }}"
+          - "network 172.16.1.0/28"
+          - "enable"
+          - "exit"
+          - "enable"
+          - "exit"
+
+    # ── NAT source (Задание 8a) ──
+    - name: "HQ-RTR · NAT object-groups"
+      tags: [nat]
+      ignore_errors: true
+      eltex.esr.esr_config:
+        match: none
+        save_when: applied
+        lines:
+          - "object-group network LOCAL_NET"
+          - "ip address-range 192.168.100.2-192.168.100.30"
+          - "ip address-range 192.168.200.2-192.168.200.14"
+          - "ip address-range 192.168.99.2-192.168.99.6"
+          - "exit"
+          - "object-group network PUBLIC_POOL"
+          - "ip address-range 172.16.1.3-172.16.1.7"
+          - "exit"
+
+    - name: "HQ-RTR · NAT source rules"
+      tags: [nat]
+      ignore_errors: true
+      eltex.esr.esr_config:
+        match: none
+        save_when: applied
+        lines:
+          - "interface {{ iface_uplink }}"
+          - "ip nat proxy-arp PUBLIC_POOL"
+          - "exit"
+          - "nat source"
+          - "pool TRANSLATE_ADDRESS"
+          - "ip address-range 172.16.1.3-172.16.1.7"
+          - "exit"
+          - "ruleset SNAT"
+          - "to interface {{ iface_uplink }}"
+          - "rule 1"
+          - "match source-address object-group network LOCAL_NET"
+          - "action source-nat pool TRANSLATE_ADDRESS"
+          - "enable"
+          - "exit"
+          - "exit"
+          - "exit"
+
+    # ── DHCP server for HQ-CLI (Задание 8b) ──
+    - name: "HQ-RTR · DHCP server"
+      tags: [dhcp]
+      ignore_errors: true
+      eltex.esr.esr_config:
+        match: none
+        save_when: applied
+        lines:
+          - "ip dhcp-server"
+          - "ip dhcp-server pool CLI_POOL"
+          - "network {{ hq_cli_net }}"
+          - "domain-name {{ domain }}"
+          - "address-range 192.168.200.2-192.168.200.14"
+          - "default-router {{ hq_cli_gw }}"
+          - "dns-server {{ hq_srv_ip }}"
+          - "exit"
+
+    # ── Static routes ──
+    - name: "HQ-RTR · Default route"
+      tags: [routes]
+      ignore_errors: true
+      eltex.esr.esr_config:
+        match: none
+        save_when: applied
+        lines:
+          - "ip route 0.0.0.0/0 {{ isp_to_hq }}"
+          - "ip route 192.168.30.0/28 {{ isp_to_hq }}"
+
+# ════════════════════════════════════════
+#  BR-RTR — Eltex ESR
+# ════════════════════════════════════════
+- name: "02-network · BR-RTR"
+  hosts: br-rtr
+  gather_facts: false
+  tags: [eltex, br-rtr]
+  tasks:
+
+    # ── Interfaces (Задание 2) ──
+    - name: "BR-RTR · Interface {{ iface_uplink }} (uplink to ISP)"
+      tags: [interfaces]
+      ignore_errors: true
+      eltex.esr.esr_config:
+        match: none
+        save_when: applied
+        lines:
+          - "interface {{ iface_uplink }}"
+          - "ip firewall disable"
+          - "ip address {{ br_rtr_uplink }}/28"
+          - "ip ospf instance 1"
+          - "ip ospf authentication key ascii-text {{ netadmin_password }}"
+          - "ip ospf authentication algorithm cleartext"
+          - "ip ospf network point-to-point"
+          - "ip ospf"
+          - "enable"
+          - "exit"
+
+    - name: "BR-RTR · Interface {{ iface_srv }} (BR-SRV network)"
+      tags: [interfaces]
+      ignore_errors: true
+      eltex.esr.esr_config:
+        match: none
+        save_when: applied
+        lines:
+          - "interface {{ iface_srv }}"
+          - "ip firewall disable"
+          - "ip address {{ br_srv_gw }}/{{ br_srv_mask }}"
+          - "ip ospf instance 1"
+          - "ip ospf authentication key ascii-text {{ netadmin_password }}"
+          - "ip ospf authentication algorithm cleartext"
+          - "ip ospf network point-to-point"
+          - "ip ospf"
+          - "enable"
+          - "exit"
+
+    # ── GRE tunnel (Задание 6) ──
+    - name: "BR-RTR · GRE tunnel to HQ-RTR"
+      tags: [gre]
+      ignore_errors: true
+      eltex.esr.esr_config:
+        match: none
+        save_when: applied
+        lines:
+          - "tunnel gre 1"
+          - "ttl 64"
+          - "ip firewall disable"
+          - "local address {{ br_rtr_uplink }}"
+          - "remote address {{ hq_rtr_uplink }}"
+          - "ip address {{ gre_br_ip }}"
+          - "ip ospf instance 1"
+          - "ip ospf authentication key ascii-text {{ netadmin_password }}"
+          - "ip ospf authentication algorithm cleartext"
+          - "ip ospf network point-to-point"
+          - "ip ospf"
+          - "enable"
+          - "exit"
+
+    # ── OSPF (Задание 7) ──
+    - name: "BR-RTR · OSPF routing"
+      tags: [ospf]
+      ignore_errors: true
+      eltex.esr.esr_config:
+        match: none
+        save_when: applied
+        lines:
+          - "router ospf 1"
+          - "router-id 2.2.2.2"
+          - "redistribute connected"
+          - "area 0.0.0.0"
+          - "network 10.10.10.0/30"
+          - "network {{ br_srv_net }}"
+          - "network 172.16.2.0/28"
+          - "enable"
+          - "exit"
+          - "enable"
+          - "exit"
+
+    # ── NAT source (Задание 8a) ──
+    - name: "BR-RTR · NAT object-groups"
+      tags: [nat]
+      ignore_errors: true
+      eltex.esr.esr_config:
+        match: none
+        save_when: applied
+        lines:
+          - "object-group network LOCAL_NET"
+          - "ip address-range 192.168.30.2-192.168.30.14"
+          - "exit"
+          - "object-group network PUBLIC_POOL"
+          - "ip address-range 172.16.2.3-172.16.2.7"
+          - "exit"
+
+    - name: "BR-RTR · NAT source rules"
+      tags: [nat]
+      ignore_errors: true
+      eltex.esr.esr_config:
+        match: none
+        save_when: applied
+        lines:
+          - "interface {{ iface_uplink }}"
+          - "ip nat proxy-arp PUBLIC_POOL"
+          - "exit"
+          - "nat source"
+          - "pool TRANSLATE_ADDRESS"
+          - "ip address-range 172.16.2.3-172.16.2.7"
+          - "exit"
+          - "ruleset SNAT"
+          - "to interface {{ iface_uplink }}"
+          - "rule 1"
+          - "match source-address object-group network LOCAL_NET"
+          - "action source-nat pool TRANSLATE_ADDRESS"
+          - "enable"
+          - "exit"
+          - "exit"
+          - "exit"
+
+    # ── Static routes ──
+    - name: "BR-RTR · Default route"
+      tags: [routes]
+      ignore_errors: true
+      eltex.esr.esr_config:
+        match: none
+        save_when: applied
+        lines:
+          - "ip route 0.0.0.0/0 {{ isp_to_br }}"
+          - "ip route 192.168.100.0/27 {{ isp_to_br }}"
+          - "ip route 192.168.200.0/28 {{ isp_to_br }}"
